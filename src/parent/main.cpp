@@ -74,14 +74,14 @@ static Gdiplus::Graphics *g_gfx;
  * GDI+ 1.0 没有 FillRoundedRectangle / DrawRoundedRectangle，
  * 用 GraphicsPath 四段圆弧拼出来。
  */
-static void build_round_path(Gdiplus::GraphicsPath &path, const RECT *r, REAL radius)
+static void build_round_path(Gdiplus::GraphicsPath &path, const RECT *r, Gdiplus::REAL radius)
 {
-    REAL x = (REAL)r->left, y = (REAL)r->top;
-    REAL w = (REAL)(r->right - r->left), h = (REAL)(r->bottom - r->top);
+    Gdiplus::REAL x = (Gdiplus::REAL)r->left, y = (Gdiplus::REAL)r->top;
+    Gdiplus::REAL w = (Gdiplus::REAL)(r->right - r->left), h = (Gdiplus::REAL)(r->bottom - r->top);
     if (w <= 0 || h <= 0) return;
-    if (radius * 2 > w) radius = (REAL)(w / 2);
-    if (radius * 2 > h) radius = (REAL)(h / 2);
-    REAL d = radius * 2;
+    if (radius * 2 > w) radius = (Gdiplus::REAL)(w / 2);
+    if (radius * 2 > h) radius = (Gdiplus::REAL)(h / 2);
+    Gdiplus::REAL d = radius * 2;
 
     path.Reset();
     path.AddArc(x,         y,         d, d, 180, 90);

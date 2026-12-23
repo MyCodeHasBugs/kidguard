@@ -32,13 +32,19 @@ kg_sock kg_net_connect(void)
     BOOL ka = TRUE;
     setsockopt((SOCKET)s, SOL_SOCKET, SO_KEEPALIVE, (const char *)&ka, sizeof(ka));
 
+    /* 服务器地址可用环境变量覆盖，方便换服务器与本地联调 */
+    const char *env_host = getenv("KG_SERVER_HOST");
+    const char *env_port = getenv("KG_SERVER_PORT");
+    const char *host = (env_host && *env_host) ? env_host : KG_SERVER_HOST;
+    int         port = (env_port && *env_port) ? atoi(env_port) : KG_SERVER_PORT;
+
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
-    addr.sin_port   = htons(KG_SERVER_PORT);
-    if (inet_pton(AF_INET, KG_SERVER_HOST, &addr.sin_addr) != 1) {
-        kg_logf(KG_LOG_ERR, "服务器地址非法: %s", KG_SERVER_HOST);
-        closesocket(s);
+    addr.sin_port   = htons((unsigned short)port);
+    if (inet_pton(AF_INET, host, &addr.sin_addr) != 1) {
+        kg_logf(KG_LOG_ERR, "服务器地址非法: %s", host);
+        closesocket((SOCKET)s);
         return KG_INVALID_SOCK;
     }
 
@@ -48,11 +54,11 @@ kg_sock kg_net_connect(void)
 
     if (connect((SOCKET)s, (struct sockaddr *)&addr, sizeof(addr)) == SOCKET_ERROR) {
         kg_logf(KG_LOG_WARN, "连接服务器 %s:%d 失败 (WSA %d)",
-                KG_SERVER_HOST, KG_SERVER_PORT, WSAGetLastError());
+                host, port, WSAGetLastError());
         closesocket((SOCKET)s);
         return KG_INVALID_SOCK;
     }
-    kg_logf(KG_LOG_INFO, "已连接服务器 %s:%d", KG_SERVER_HOST, KG_SERVER_PORT);
+    kg_logf(KG_LOG_INFO, "已连接服务器 %s:%d", host, port);
     return s;
 }
 

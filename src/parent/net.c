@@ -33,6 +33,12 @@ kg_sock kg_parent_connect_server(void)
     BOOL ka = TRUE;
     setsockopt((SOCKET)s, SOL_SOCKET, SO_KEEPALIVE, (const char *)&ka, sizeof(ka));
 
+    /* 服务器地址可用环境变量覆盖 */
+    const char *eh = getenv("KG_SERVER_HOST");
+    const char *ep = getenv("KG_SERVER_PORT");
+    if (eh && *eh) kg_strlcpy(g_parent.server_host, eh, sizeof(g_parent.server_host));
+    if (ep && *ep) g_parent.server_port = atoi(ep);
+
     struct sockaddr_in a;
     memset(&a, 0, sizeof(a));
     a.sin_family = AF_INET;

@@ -850,6 +850,10 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow)
     g_parent.sel_device = -1;
     g_parent.server_port = KG_SERVER_PORT;
     g_parent.local_port  = KG_PARENT_LISTEN;
+    {
+        const char *el = getenv("KG_LOCAL_PORT");
+        if (el && *el) g_parent.local_port = atoi(el);
+    }
     kg_strlcpy(g_parent.server_host, KG_SERVER_HOST, sizeof(g_parent.server_host));
     kg_rules_defaults(&g_parent.rules);
     g_parent.stop_event = CreateEventA(NULL, TRUE, FALSE, NULL);

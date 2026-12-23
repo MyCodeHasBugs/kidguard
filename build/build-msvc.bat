@@ -55,6 +55,10 @@ cl %CFLAGS% /EHsc /Iinclude /Isrc\parent /c src\parent\main.cpp /Fo"%OBJ%\parent
 cl %CFLAGS% /Iinclude /Isrc\parent /c src\parent\net.c  /Fo"%OBJ%\parent_net.obj"  || exit /b 1
 cl %CFLAGS% /Fe"%OUT%\kg-parent.exe" "%OBJ%\parent_*.obj" "%OBJ%\kg_common.obj" "%OBJ%\kg_protocol.obj" "%OBJ%\kg_config.obj" /link %LIBS% /SUBSYSTEM:WINDOWS || exit /b 1
 
+echo [附加] 编译中转服务器 kg-server.exe...
+cl %CFLAGS% /c src\server\server.c /Fo"%OBJ%\server.obj" || exit /b 1
+cl %CFLAGS% /Fe"%OUT%\kg-server.exe" "%OBJ%\server.obj" /link ws2_32.lib || exit /b 1
+
 echo.
 echo 编译完成，产物：
 dir /b "%OUT%"

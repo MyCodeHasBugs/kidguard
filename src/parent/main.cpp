@@ -69,6 +69,12 @@ static void from_ansi(const char *ansi, char *out, int outsz)
 /* ---------------- GDI+ 助手 ---------------- */
 static Gdiplus::Graphics *g_gfx;
 
+/* COLORREF 是 0x00BBGGRR，GDI+ 的 ARGB 是 0xAARRGGBB —— 直接转会把红蓝搞反 */
+static Gdiplus::Color rgb(COLORREF c)
+{
+    return Gdiplus::Color::FromArgb(255, GetRValue(c), GetGValue(c), GetBValue(c));
+}
+
 /*
  * 圆角矩形路径。
  * GDI+ 1.0 没有 FillRoundedRectangle / DrawRoundedRectangle，
@@ -94,7 +100,7 @@ static void build_round_path(Gdiplus::GraphicsPath &path, const RECT *r, Gdiplus
 static void fill_round(HDC hdc, const RECT *r, int radius, COLORREF color)
 {
     if (!g_gfx) return;
-    Gdiplus::SolidBrush br(Gdiplus::Color(color));
+    Gdiplus::SolidBrush br{ rgb(color) };
     g_gfx->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     Gdiplus::GraphicsPath path;
     build_round_path(path, r, (Gdiplus::REAL)radius);
@@ -104,7 +110,7 @@ static void fill_round(HDC hdc, const RECT *r, int radius, COLORREF color)
 static void stroke_round(HDC hdc, const RECT *r, int radius, COLORREF color, int width)
 {
     if (!g_gfx) return;
-    Gdiplus::Pen pen(Gdiplus::Color(color), width);
+    Gdiplus::Pen pen{ rgb(color), width };
     g_gfx->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     Gdiplus::GraphicsPath path;
     build_round_path(path, r, (Gdiplus::REAL)radius);
@@ -130,14 +136,14 @@ static void text_out(HDC hdc, const char *s, int x, int y, int w, int h,
 
     Gdiplus::FontFamily ff(L"Microsoft YaHei UI");
     Gdiplus::Font font(&ff, (Gdiplus::REAL)size, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-    Gdiplus::SolidBrush br(Gdiplus::Color(color));
+    Gdiplus::SolidBrush br{ rgb(color) };
     Gdiplus::RectF rf((Gdiplus::REAL)x, (Gdiplus::REAL)y, (Gdiplus::REAL)w, (Gdiplus::REAL)h);
     Gdiplus::StringFormat sf;
     sf.SetAlignment(Gdiplus::StringAlignmentNear);
     sf.SetLineAlignment(Gdiplus::StringAlignmentNear);
     sf.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
     g_gfx->SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
-    g_gfx->DrawString(wide, -1, &font, &rf, &sf, &br);
+    g_gfx->DrawString(wide, -1, &font, rf, &sf, &br);
 }
 
 /* 文本测量（像素） */
@@ -851,10 +857,10 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow)
     wc.style         = CS_HREDRAW | CS_VREDRAW;
     wc.lpfnWndProc   = wnd_proc;
     wc.hInstance     = hInst;
-    wc.hCursor       = LoadCursorA(NULL, IDC_ARROW);
+    wc.hCursor       = LoadCursorW(NULL, IDC_ARROW);
     wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
     wc.lpszClassName = "KidGuardParent";
-    wc.hIcon         = LoadIconA(NULL, IDI_APPLICATION);
+    wc.hIcon         = LoadIconW(NULL, IDI_APPLICATION);
     RegisterClassExA(&wc);
 
     HWND hwnd = CreateWindowExA(0, "KidGuardParent", KG_PARENT_TITLE,

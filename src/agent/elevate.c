@@ -12,15 +12,6 @@
 
 #define KG_TASK_NAME  "KidGuardAgent"
 
-static int kg_install_scheduled_task(const char *exe_path);
-
-static void quote_cmd(char *out, size_t outsz)
-{
-    char exe[KG_PATH_MAX];
-    GetModuleFileNameA(NULL, exe, sizeof(exe));
-    snprintf(out, outsz, "\"%s\" --service", exe);
-}
-
 /* 执行一条命令行，等待返回 */
 static int run_cmd(const char *cmd, BOOL elevated)
 {
@@ -49,13 +40,22 @@ int run_quiet(const char *cmd)
 }
 
 /*
- * 安装为 Windows 服务（SYSTEM 权限，开机自启，崩溃自动重启）。
- * 服务创建失败时退回计划任务方案。
+ * 安装为 SYSTEM 权限的开机计划任务。
+ *
+ * 为什么用计划任务而不是 Windows 服务：
+ *   服务需要 LPSERVICE_MAIN 等 SCM 类型，在不同 Windows SDK 版本里受条件编译影响，
+ *   跨 SDK/跨版本编译容易翻车。计划任务在 Win10/11 全部版本上行为一致，
+ *   配合 watchdog 的双进程互保，崩溃恢复效果与服务的 failure 策略等价。
+ *
+ * 建两个任务：
+ *   KidGuard      —— ONLOGON，开机/登录时启动 launcher
+ *   KidGuard-Tick —— 每 10 分钟跑一次，作为「全部进程都没了」的兜底
+ *   （单实例互斥体保证重复触发不会起重复进程）
  */
 int kg_install_service(void)
 {
     if (!kg_is_admin()) {
-        kg_logf(KG_LOG_ERR, "安装服务需要管理员权限");
+        kg_logf(KG_LOG_ERR, "安装计划任务需要管理员权限");
         return -1;
     }
 
@@ -63,7 +63,7 @@ int kg_install_service(void)
     kg_appdata_dir(dir, sizeof(dir));
     kg_ensure_dir(dir);
 
-    /* 把可执行文件复制到 ProgramData，路径固定、便于权限收紧 */
+    /* 复制到 ProgramData，路径固定、便于权限收紧 */
     char self[KG_PATH_MAX];
     GetModuleFileNameA(NULL, self, sizeof(self));
     kg_path_join(target, sizeof(target), dir, "kg-agent.exe");
@@ -74,62 +74,44 @@ int kg_install_service(void)
             kg_logf(KG_LOG_WARN, "复制到 ProgramData 失败: %lu", GetLastError());
     }
 
-    /* 1) 先删掉可能存在的旧服务 */
-    run_quiet("sc.exe stop KidGuard");
-    run_quiet("sc.exe delete KidGuard");
-    kg_sleep_ms(600);
-
-    /* 2) 创建服务（注意 binPath= 后必须有空格） */
+    /* 主任务：登录时启动 */
     snprintf(line, sizeof(line),
-             "sc.exe create KidGuard binPath= \"\\\"%s\\\" --service\" "
-             "start= auto obj= LocalSystem DisplayName= \"家庭管控孩子端\"",
-             target);
+             "schtasks /Create /TN \"%s\" /TR \"\\\"%s\\\" --service\" "
+             "/SC ONLOGON /RU SYSTEM /RL HIGHEST /F",
+             KG_TASK_NAME, target);
     if (run_quiet(line) != 0) {
-        kg_logf(KG_LOG_WARN, "创建服务失败，退回计划任务方案");
-        return kg_install_scheduled_task(target);
-    }
-
-    run_quiet("sc.exe description KidGuard \"家庭管控孩子端\"");
-
-    /* 3) 崩溃恢复：1 分钟内失败 3 次 → 分别等 5s/10s/30s 重启 */
-    run_quiet("sc.exe failure KidGuard reset= 86400 actions= restart/5000/restart/10000/restart/30000");
-    run_quiet("sc.exe failureflag KidGuard 1");
-
-    /* 4) 启动 */
-    if (run_quiet("sc.exe start KidGuard") != 0)
-        kg_logf(KG_LOG_WARN, "服务启动返回非零，稍后由 SCM 重试");
-
-    kg_logf(KG_LOG_INFO, "Windows 服务 KidGuard 已安装（SYSTEM / 开机自启 / 崩溃重启）");
-    return 0;
-}
-
-/* 备用方案：计划任务 */
-static int kg_install_scheduled_task(const char *exe_path)
-{
-    char line[2048];
-    snprintf(line, sizeof(line),
-             "schtasks /Create /TN \"%s\" /TR \"\\\"%s\\\" --service\" /SC ONLOGON "
-             "/RU SYSTEM /RL HIGHEST /F",
-             KG_TASK_NAME, exe_path);
-    if (run_quiet(line) != 0) {
-        kg_logf(KG_LOG_ERR, "创建计划任务也失败了");
+        kg_logf(KG_LOG_ERR, "创建主计划任务失败");
         return -1;
     }
-    kg_logf(KG_LOG_INFO, "计划任务 %s 已创建（SYSTEM，开机自启）", KG_TASK_NAME);
+    kg_logf(KG_LOG_INFO, "计划任务 %s 已创建（SYSTEM / 登录自启）", KG_TASK_NAME);
+
+    /* 兜底任务：每 10 分钟检查一次 */
+    snprintf(line, sizeof(line),
+             "schtasks /Create /TN \"%s-Tick\" /TR \"\\\"%s\\\" --service\" "
+             "/SC MINUTE /MO 10 /RU SYSTEM /RL HIGHEST /F",
+             KG_TASK_NAME, target);
+    run_quiet(line);
+
+    /* 立即拉起一次 */
+    snprintf(line, sizeof(line),
+             "schtasks /Run /TN \"%s\"", KG_TASK_NAME);
+    run_quiet(line);
+
+    kg_logf(KG_LOG_INFO, "孩子端安装完成（SYSTEM 常驻 + 双进程互保）");
     return 0;
 }
 
 int kg_uninstall_service(void)
 {
-    /* 先停并删服务 */
-    run_quiet("sc.exe stop KidGuard");
-    run_quiet("sc.exe delete KidGuard");
-    kg_sleep_ms(600);
-
-    /* 再删计划任务（备用安装方式留下的） */
+    /* 删计划任务（主任务 + 兜底任务） */
     char line[512];
+    snprintf(line, sizeof(line), "schtasks /End /TN \"%s\"", KG_TASK_NAME);
+    run_quiet(line);
     snprintf(line, sizeof(line), "schtasks /Delete /TN \"%s\" /F", KG_TASK_NAME);
     run_quiet(line);
+    snprintf(line, sizeof(line), "schtasks /Delete /TN \"%s-Tick\" /F", KG_TASK_NAME);
+    run_quiet(line);
+    kg_sleep_ms(400);
 
     /* 停掉正在跑的实例 */
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);

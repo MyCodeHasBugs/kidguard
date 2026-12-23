@@ -4,7 +4,8 @@
  * 用法：
  *   kg-agent.exe              首次运行：需要提权则提权后以计划任务方式常驻
  *   kg-agent.exe --install    安装（提权一次 + 建 SYSTEM 计划任务）
- *   kg-agent.exe --service    由计划任务拉起，守护模式
+ *   kg-agent.exe --service    launcher 模式：由计划任务拉起，看护 worker
+ *   kg-agent.exe --worker N   worker 模式（内部使用，N = launcher 的 PID）
  *   kg-agent.exe --uninstall  静默卸载
  *   kg-agent.exe --console    前台调试模式（不隐藏窗口、不提权）
  *   kg-agent.exe --inject <pid|exe>   手动触发 DLL 注入（调试用）
@@ -13,25 +14,29 @@
 #include <tlhelp32.h>
 #include <shellapi.h>
 
-#define KG_MUTEX_NAME "KidGuardAgentMain"
+#define KG_MUTEX_LAUNCHER "KidGuardLauncher"
+#define KG_MUTEX_WORKER   "KidGuardWorker"
 
-static void parse_args(int *argc, char **argv, const char **mode)
+static DWORD g_launcher_pid = 0;
+
+static void parse_args(int argc, char **argv, const char **mode)
 {
     *mode = "run";
-    for (int i = 1; i < *argc; i++) {
-        if (kg_streq_ci(argv[i], "--service"))    *mode = "service";
-        else if (kg_streq_ci(argv[i], "--install"))  *mode = "install";
+    for (int i = 1; i < argc; i++) {
+        if (kg_streq_ci(argv[i], "--service"))      *mode = "service";
+        else if (kg_streq_ci(argv[i], "--worker"))  { *mode = "worker";
+            if (i + 1 < argc) g_launcher_pid = (DWORD)strtoul(argv[++i], NULL, 10); }
+        else if (kg_streq_ci(argv[i], "--install"))   *mode = "install";
         else if (kg_streq_ci(argv[i], "--uninstall")) *mode = "uninstall";
-        else if (kg_streq_ci(argv[i], "--console"))  *mode = "console";
-        else if (kg_streq_ci(argv[i], "--inject"))   *mode = "inject";
+        else if (kg_streq_ci(argv[i], "--console"))   *mode = "console";
+        else if (kg_streq_ci(argv[i], "--inject"))    *mode = "inject";
     }
 }
 
-/* 生成稳定的设备 ID：机器名 + 主板/系统卷序列号 */
+/* 生成稳定的设备 ID：机器名 + 系统卷序列号 */
 static void make_device_id(char *out, size_t outsz)
 {
     char sys[64] = "";
-    WCHAR ws[64];
     DWORD serial = 0;
     if (GetVolumeInformationA("C:\\", NULL, 0, &serial, NULL, NULL, NULL, 0))
         snprintf(sys, sizeof(sys), "%08lX", (unsigned long)serial);
@@ -47,41 +52,56 @@ static void make_device_id(char *out, size_t outsz)
     while (*p) { h ^= (unsigned char)*p++; h *= 16777619u; }
 
     snprintf(out, outsz, "%s-%08X", host[0] ? host : "PC", h);
-    (void)ws;
 }
 
 static DWORD WINAPI control_thread(LPVOID p)
 {
     (void)p;
+    DWORD last_rule_reload = 0;
+
     while (InterlockedCompareExchange(&g_agent.running, 0, 0)) {
         kg_control_tick();
+
         /* 规则文件可能被家长端改了，定期重载 */
-        static DWORD last = 0;
         DWORD now = GetTickCount();
-        if (now - last > 10000) {
-            last = now;
+        if (now - last_rule_reload > 10000) {
+            last_rule_reload = now;
             kg_rules tmp;
             if (kg_rules_load(&tmp) == 0) {
                 if (!kg_streq_ci(tmp.lock_title, g_agent.rules.lock_title))
                     kg_strlcpy(g_agent.rules.lock_title, tmp.lock_title, sizeof(g_agent.rules.lock_title));
                 if (!kg_streq_ci(tmp.lock_note, g_agent.rules.lock_note))
                     kg_strlcpy(g_agent.rules.lock_note, tmp.lock_note, sizeof(g_agent.rules.lock_note));
-                g_agent.rules.minimize_others = tmp.minimize_others;
-                g_agent.rules.kill_enabled    = tmp.kill_enabled;
-                g_agent.rules.schedule_enabled= tmp.schedule_enabled;
-                g_agent.rules.lock_start_min  = tmp.lock_start_min;
-                g_agent.rules.lock_end_min    = tmp.lock_end_min;
-                g_agent.rules.inject_enabled  = tmp.inject_enabled;
-                /* 黑名单可能变了 */
+                g_agent.rules.minimize_others  = tmp.minimize_others;
+                g_agent.rules.kill_enabled     = tmp.kill_enabled;
+                g_agent.rules.schedule_enabled = tmp.schedule_enabled;
+                g_agent.rules.lock_start_min   = tmp.lock_start_min;
+                g_agent.rules.lock_end_min     = tmp.lock_end_min;
+                g_agent.rules.inject_enabled   = tmp.inject_enabled;
                 if (tmp.kill_count != g_agent.rules.kill_count) {
                     memcpy(g_agent.rules.kills, tmp.kills, sizeof(tmp.kills));
                     g_agent.rules.kill_count = tmp.kill_count;
                 }
             }
         }
+
+        /* worker 模式：确认 launcher 还活着 */
+        if (g_launcher_pid) {
+            static DWORD last_check = 0;
+            if (now - last_check > 5000) {
+                last_check = now;
+                if (!kg_watchdog_check_launcher(g_launcher_pid)) break;
+            }
+        }
         kg_sleep_ms(2000);
     }
     return 0;
+}
+
+static void hide_console(void)
+{
+    HWND h = GetConsoleWindow();
+    if (h) ShowWindow(h, SW_HIDE);
 }
 
 /* 主工作循环：控制线程 + 网络循环 */
@@ -92,12 +112,6 @@ void kg_run_agent_loop(void)
     kg_net_loop();
 }
 
-static void hide_console(void)
-{
-    HWND h = GetConsoleWindow();
-    if (h) ShowWindow(h, SW_HIDE);
-}
-
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
 {
     (void)hInst; (void)hPrev; (void)lpCmdLine; (void)nShow;
@@ -105,14 +119,15 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
     int    argc = 0;
     char **argv = CommandLineToArgvA(GetCommandLineA(), &argc);
     const char *mode = "run";
-    parse_args(&argc, argv, &mode);
+    parse_args(argc, argv, &mode);
 
     char dir[KG_PATH_MAX], logf[KG_PATH_MAX];
     kg_appdata_dir(dir, sizeof(dir));
     kg_ensure_dir(dir);
     kg_path_join(logf, sizeof(logf), dir, "agent.log");
     kg_log_init("agent", logf);
-    kg_logf(KG_LOG_INFO, "启动 mode=%s admin=%d", mode, kg_is_admin());
+    kg_logf(KG_LOG_INFO, "启动 mode=%s admin=%d pid=%lu",
+            mode, kg_is_admin(), (unsigned long)GetCurrentProcessId());
 
     memset(&g_agent, 0, sizeof(g_agent));
     g_agent.sock = KG_INVALID_SOCK;
@@ -142,7 +157,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
         }
         int rc = kg_install_service();
         if (rc == 0) {
-            /* 安装完立即拉起守护实例 */
+            /* 安装完立即拉起 launcher */
             char self[KG_PATH_MAX];
             GetModuleFileNameA(NULL, self, sizeof(self));
             SHELLEXECUTEINFOW sei;
@@ -163,20 +178,24 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
         goto exit_clean;
     }
 
-    /* 守护 / 普通运行 */
-    if (!kg_streq_ci(mode, "console")) {
-        HANDLE m = kg_single_instance(KG_MUTEX_NAME);
-        if (!m) {
-            kg_logf(KG_LOG_INFO, "已有实例在运行，退出");
-            goto exit_clean;
+    /* launcher 与 worker 各自单实例 */
+    {
+        const char *mutex_name =
+            kg_streq_ci(mode, "worker") ? KG_MUTEX_WORKER : KG_MUTEX_LAUNCHER;
+        if (!kg_streq_ci(mode, "console")) {
+            HANDLE m = kg_single_instance(mutex_name);
+            if (!m) {
+                kg_logf(KG_LOG_INFO, "已有实例在运行 (%s)，退出", mutex_name);
+                goto exit_clean;
+            }
+            hide_console();
         }
-        hide_console();
     }
 
-    /* 服务模式：优先交给 SCM 管理（支持崩溃自动重启） */
+    /* launcher：拉起并看护 worker */
     if (kg_streq_ci(mode, "service")) {
-        if (kg_service_run()) goto exit_clean;
-        kg_logf(KG_LOG_INFO, "非 SCM 启动，按普通守护模式继续");
+        kg_watchdog_run();
+        goto exit_clean;
     }
 
     /* 首次以普通权限运行：提权到 SYSTEM 常驻 */
@@ -184,7 +203,6 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
         kg_logf(KG_LOG_INFO, "需要管理员权限，尝试提权");
         int r = kg_ensure_elevated("--service");
         if (r == 1) goto exit_clean;
-        /* 提权失败就以当前权限继续跑（降级但可用） */
         kg_logf(KG_LOG_WARN, "提权失败，以普通权限继续");
     }
 

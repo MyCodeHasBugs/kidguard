@@ -9,38 +9,23 @@ on:
 
 jobs:
   build:
-    name: ${{ matrix.arch }}
-    runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [ x86_64 ]
-
+    name: windows-x64
+    runs-on: windows-2022
     defaults:
       run:
-        shell: msys2 {0}
+        shell: cmd
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup MSYS2
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: UCRT64
-          update: true
-          install: >-
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-gdb
-            make
-
       - name: Show toolchain
         run: |
-          gcc --version
-          echo "MINGW_PREFIX=${MINGW_PREFIX}"
+          "%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property displayName
+          cl 2>&1 | findstr /C:"Version"
 
-      - name: Build
-        run: ./build/build.sh
+      - name: Build (MSVC)
+        run: build\build-msvc.bat
 
       - name: Package
         shell: pwsh
@@ -52,16 +37,16 @@ jobs:
           Copy-Item "build/out/kg-parent.exe" $stage
           Copy-Item "build/out/hookdll.dll"   $stage
           Copy-Item "README.md"              $stage -ErrorAction SilentlyContinue
-          Compress-Archive -Path "$stage/*" -DestinationPath "kidguard-$ver-${{ matrix.arch }}.zip" -Force
-          Get-FileHash "kidguard-$ver-${{ matrix.arch }}.zip" -Algorithm SHA256 |
-            ForEach-Object { "$($_.Hash)  kidguard-$ver-${{ matrix.arch }}.zip" } |
-            Out-File -FilePath "kidguard-$ver-${{ matrix.arch }}.zip.sha256" -Encoding utf8
-          Get-ChildItem
+          Compress-Archive -Path "$stage/*" -DestinationPath "kidguard-$ver-x64.zip" -Force
+          Get-FileHash "kidguard-$ver-x64.zip" -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash)  kidguard-$ver-x64.zip" } |
+            Out-File -FilePath "kidguard-$ver-x64.zip.sha256" -Encoding utf8
+          Get-ChildItem | Format-Table Name, Length
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: kidguard-${{ matrix.arch }}
+          name: kidguard-x64
           path: |
             kidguard-*.zip
             kidguard-*.zip.sha256
@@ -75,7 +60,6 @@ jobs:
       - name: Build server
         run: |
           gcc -O2 -Wall -Wextra -o kg-server src/server/server.c
-          ./kg-server --help 2>&1 | head -1 || true
           echo "server built OK"
       - name: Upload server
         uses: actions/upload-artifact@v4
@@ -85,7 +69,7 @@ jobs:
 
   release:
     name: release
-    needs: build
+    needs: [ build, server ]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

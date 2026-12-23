@@ -72,7 +72,7 @@ static Gdiplus::Graphics *g_gfx;
 /* COLORREF 是 0x00BBGGRR，GDI+ 的 ARGB 是 0xAARRGGBB —— 直接转会把红蓝搞反 */
 static Gdiplus::Color rgb(COLORREF c)
 {
-    return Gdiplus::Color::FromArgb(255, GetRValue(c), GetGValue(c), GetBValue(c));
+    return Gdiplus::Color((BYTE)GetRValue(c), (BYTE)GetGValue(c), (BYTE)GetBValue(c));
 }
 
 /*
@@ -110,7 +110,7 @@ static void fill_round(HDC hdc, const RECT *r, int radius, COLORREF color)
 static void stroke_round(HDC hdc, const RECT *r, int radius, COLORREF color, int width)
 {
     if (!g_gfx) return;
-    Gdiplus::Pen pen{ rgb(color), width };
+    Gdiplus::Pen pen{ rgb(color), (Gdiplus::REAL)width };
     g_gfx->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     Gdiplus::GraphicsPath path;
     build_round_path(path, r, (Gdiplus::REAL)radius);
@@ -159,7 +159,7 @@ static void measure_text(HDC hdc, const char *s, int size, int *w, int *h)
     Gdiplus::RectF rf(0, 0, 10000, 200);
     Gdiplus::StringFormat sf;
     Gdiplus::RectF measured;
-    Gdiplus::Graphics::MeasureString(g_gfx, wide, -1, &font, rf, &sf, &measured, NULL);
+    Gdiplus::Graphics::MeasureString(g_gfx, wide, -1, &font, rf, &sf, &measured, nullptr);
     *w = (int)measured.Width;
     *h = (int)measured.Height;
 }

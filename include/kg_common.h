@@ -13,11 +13,12 @@
 
 /* winsock2 必须排在 windows.h 之前：windows.h 会拉进 winsock.h，
    两者同时存在会冲突（SOCKET 等类型重复定义）。
-   WIN32_LEAN_AND_MEAN 下 windows.h 不会包含 winsock，所以这里要显式引入。 */
-#ifndef _WINSOCK2API_
-#define _WINSOCK2API_
-#endif
+   WIN32_LEAN_AND_MEAN 下 windows.h 不会包含 winsock，所以这里要显式引入。
+   注意：不要提前 #define _WINSOCK2API_ —— MSVC 的 winsock2.h 整个文件被
+   这个宏包着，提前定义会让所有声明被跳过，SOCKET 直接不存在。 */
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
 #include <winsock2.h>
 #include <windows.h>
 #include <stdint.h>

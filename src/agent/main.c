@@ -12,12 +12,42 @@
  */
 #include "kg_agent.h"
 #include <tlhelp32.h>
-#include <shellapi.h>
 
 #define KG_MUTEX_LAUNCHER "KidGuardLauncher"
 #define KG_MUTEX_WORKER   "KidGuardWorker"
 
 static DWORD g_launcher_pid = 0;
+
+/*
+ * 自己解析命令行，不依赖 shell32 的 CommandLineToArgvA ——
+ * 那个符号在 UNICODE 宏下会被 shellapi.h 重定向，跨 SDK 版本行为不稳。
+ * 顺带把引号处理握在自己手里。
+ * 返回参数个数（不含 argv[0]），argv[0] 存的是整行命令行。
+ */
+static int split_cmdline(char **argv, int max)
+{
+    char *cmd = GetCommandLineA();
+    int argc = 0;
+    if (max <= 0) return 0;
+    argv[argc++] = cmd;
+
+    char *p = cmd;
+    while (*p && argc < max) {
+        while (*p == ' ' || *p == '\t') p++;
+        if (!*p) break;
+        if (*p == '"') {
+            p++;
+            argv[argc++] = p;
+            while (*p && *p != '"') p++;
+            if (*p) *p++ = '\0';
+        } else {
+            argv[argc++] = p;
+            while (*p && *p != ' ' && *p != '\t') p++;
+            if (*p) *p++ = '\0';
+        }
+    }
+    return argc;
+}
 
 static void parse_args(int argc, char **argv, const char **mode)
 {
@@ -117,8 +147,10 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
     (void)hInst; (void)hPrev; (void)lpCmdLine; (void)nShow;
 
     int    argc = 0;
-    char **argv = CommandLineToArgvA(GetCommandLineA(), &argc);
+    char  *argbuf[64];
+    char **argv = argbuf;
     const char *mode = "run";
+    argc = split_cmdline(argbuf, 64);
     parse_args(argc, argv, &mode);
 
     char dir[KG_PATH_MAX], logf[KG_PATH_MAX];
@@ -211,6 +243,5 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
 exit_clean:
     kg_lock_shutdown();
     InterlockedExchange(&g_agent.running, 0);
-    if (argv) LocalFree(argv);
     return 0;
 }

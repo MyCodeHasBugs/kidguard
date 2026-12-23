@@ -13,9 +13,9 @@ set CFLAGS=-O2 -s -Wall -Wextra -Wno-unused-parameter -D_WIN32_WINNT=0x0601 -DWI
 set LDFLAGS=-lws2_32 -lshell32 -ladvapi32 -lole32 -luser32 -lgdi32 -lcomctl32 -lgdiplus
 
 echo [1/4] 编译公共库...
-%CC% %CFLAGS% -c src\common\kg_common.c   -o %OUT%\kg_common.o
-%CC% %CFLAGS% -c src\common\kg_protocol.c -o %OUT%\kg_protocol.o
-%CC% %CFLAGS% -c src\common\kg_config.c   -o %OUT%\kg_config.o
+%CC% %CFLAGS% -Iinclude -c src\common\kg_common.c   -o %OUT%\kg_common.o
+%CC% %CFLAGS% -Iinclude -c src\common\kg_protocol.c -o %OUT%\kg_protocol.o
+%CC% %CFLAGS% -Iinclude -c src\common\kg_config.c   -o %OUT%\kg_config.o
 
 echo [2/4] 编译孩子端 kg-agent.exe...
 %CC% %CFLAGS% -Iinclude -Isrc\agent ^

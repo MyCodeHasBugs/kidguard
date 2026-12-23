@@ -12,9 +12,9 @@ CFLAGS="-O2 -s -Wall -Wextra -Wno-unused-parameter -D_WIN32_WINNT=0x0601 -DWINVE
 LDFLAGS="-lws2_32 -lshell32 -ladvapi32 -lole32 -luser32 -lgdi32 -lcomctl32 -lgdiplus"
 
 echo "[1/4] 编译公共库..."
-gcc $CFLAGS -c src/common/kg_common.c   -o "$OUT/kg_common.o"
-gcc $CFLAGS -c src/common/kg_protocol.c -o "$OUT/kg_protocol.o"
-gcc $CFLAGS -c src/common/kg_config.c   -o "$OUT/kg_config.o"
+gcc $CFLAGS -Iinclude -c src/common/kg_common.c   -o "$OUT/kg_common.o"
+gcc $CFLAGS -Iinclude -c src/common/kg_protocol.c -o "$OUT/kg_protocol.o"
+gcc $CFLAGS -Iinclude -c src/common/kg_config.c   -o "$OUT/kg_config.o"
 
 echo "[2/4] 编译孩子端 kg-agent.exe..."
 gcc $CFLAGS -Iinclude -Isrc/agent \

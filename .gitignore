@@ -1,0 +1,11 @@
+﻿# 构建产物
+build/out/
+build/out/*.o
+*.exe
+*.dll
+*.zip
+
+# IDE
+.vscode/
+.idea/
+*.user

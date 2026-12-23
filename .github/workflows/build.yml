@@ -1,0 +1,85 @@
+name: build
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.arch }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [ x86_64 ]
+
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-gdb
+            make
+
+      - name: Show toolchain
+        run: |
+          gcc --version
+          echo "MINGW_PREFIX=${MINGW_PREFIX}"
+
+      - name: Build
+        run: ./build/build.sh
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $ver = "1.0.0"
+          $stage = "stage"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "build/out/kg-agent.exe"  $stage
+          Copy-Item "build/out/kg-parent.exe" $stage
+          Copy-Item "build/out/hookdll.dll"   $stage
+          Copy-Item "README.md"              $stage -ErrorAction SilentlyContinue
+          Compress-Archive -Path "$stage/*" -DestinationPath "kidguard-$ver-${{ matrix.arch }}.zip" -Force
+          Get-FileHash "kidguard-$ver-${{ matrix.arch }}.zip" -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash)  kidguard-$ver-${{ matrix.arch }}.zip" } |
+            Out-File -FilePath "kidguard-$ver-${{ matrix.arch }}.zip.sha256" -Encoding utf8
+          Get-ChildItem
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kidguard-${{ matrix.arch }}
+          path: |
+            kidguard-*.zip
+            kidguard-*.zip.sha256
+
+  release:
+    name: release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/**/*
+          generate_release_notes: true

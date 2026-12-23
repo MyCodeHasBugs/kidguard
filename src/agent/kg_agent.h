@@ -62,6 +62,13 @@ void kg_watchdog_stop(void);
 int  kg_inject_target(const char *target);      /* PID 或进程名 */
 int  kg_inject_all_windows(void);
 
+/* ---- service.c ---- */
+void kg_service_main(DWORD argc, LPSTR *argv);
+int  kg_service_run(void);                      /* 1 = 已作为服务运行 */
+
+/* ---- main.c ---- */
+void kg_run_agent_loop(void);                   /* 控制线程 + 网络循环 */
+
 /* ---- elevate.c ---- */
 int  run_quiet(const char *cmd);                 /* 执行命令行并返回退出码 */
 

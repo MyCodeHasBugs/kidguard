@@ -436,9 +436,11 @@ void kg_json_set(kg_json *obj, const char *key, kg_json *val)
         }
     }
     char **nk = (char **)realloc(obj->u.obj.keys, sizeof(char *) * (size_t)(obj->u.obj.count + 1));
+    if (!nk) { kg_json_free(val); return; }
+    obj->u.obj.keys = nk;
     kg_json **nv = (kg_json **)realloc(obj->u.obj.vals, sizeof(kg_json *) * (size_t)(obj->u.obj.count + 1));
-    if (!nk || !nv) { free(nk); free(nv); kg_json_free(val); return; }
-    obj->u.obj.keys = nk; obj->u.obj.vals = nv;
+    if (!nv) { kg_json_free(val); return; }
+    obj->u.obj.vals = nv;
     obj->u.obj.keys[obj->u.obj.count] = kg_strdup(key);
     obj->u.obj.vals[obj->u.obj.count] = val;
     obj->u.obj.count++;

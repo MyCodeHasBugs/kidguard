@@ -18,7 +18,6 @@ typedef BOOL (WINAPI *PFN_SetForegroundWindow)(HWND);
 
 static PFN_ShowWindow         g_real_ShowWindow;
 static PFN_SetForegroundWindow g_real_SetForegroundWindow;
-static HHOOK                  g_trap;
 
 /* 读原始字节，取相对 jmp 的偏移 */
 static SIZE_T get_rel_offset(const unsigned char *p)
@@ -26,6 +25,7 @@ static SIZE_T get_rel_offset(const unsigned char *p)
     return (SIZE_T)(*(INT32 *)(p + 1));
 }
 
+/* 写 5 字节跳转：jmp rel32 */
 static void write_jmp(void *addr, const void *target, unsigned char *saved)
 {
     unsigned char *p = (unsigned char *)addr;
@@ -33,8 +33,10 @@ static void write_jmp(void *addr, const void *target, unsigned char *saved)
     p[0] = 0xE9;
     INT32 rel = (INT32)((INT_PTR)target - (INT_PTR)(p + 5));
     memcpy(p + 1, &rel, 4);
-    VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &(DWORD){0});
+    DWORD old = 0;
+    VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &old);
     FlushInstructionCache(GetCurrentProcess(), p, 5);
+    VirtualProtect(p, 5, old, &old);
 }
 
 /* 中跳板：先执行被覆盖的原始指令，再跳回 */

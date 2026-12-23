@@ -66,6 +66,23 @@ jobs:
             kidguard-*.zip
             kidguard-*.zip.sha256
 
+  server:
+    name: server (linux)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Build server
+        run: |
+          gcc -O2 -Wall -Wextra -o kg-server src/server/server.c
+          ./kg-server --help 2>&1 | head -1 || true
+          echo "server built OK"
+      - name: Upload server
+        uses: actions/upload-artifact@v4
+        with:
+          name: kidguard-server-linux
+          path: kg-server
+
   release:
     name: release
     needs: build

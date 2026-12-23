@@ -12,6 +12,8 @@
 
 #define KG_TASK_NAME  "KidGuardAgent"
 
+static int kg_install_scheduled_task(const char *exe_path);
+
 static void quote_cmd(char *out, size_t outsz)
 {
     char exe[KG_PATH_MAX];
@@ -46,38 +48,71 @@ int run_quiet(const char *cmd)
     return run_cmd(cmd, FALSE);
 }
 
-/* 创建 SYSTEM 权限的开机计划任务 */
+/*
+ * 安装为 Windows 服务（SYSTEM 权限，开机自启，崩溃自动重启）。
+ * 服务创建失败时退回计划任务方案。
+ */
 int kg_install_service(void)
 {
     if (!kg_is_admin()) {
-        kg_logf(KG_LOG_ERR, "安装计划任务需要管理员权限");
+        kg_logf(KG_LOG_ERR, "安装服务需要管理员权限");
         return -1;
     }
 
-    char dir[KG_PATH_MAX], task_cmd[KG_PATH_MAX + 64], line[2048];
+    char dir[KG_PATH_MAX], target[KG_PATH_MAX], line[2048];
     kg_appdata_dir(dir, sizeof(dir));
     kg_ensure_dir(dir);
 
-    /* 把可执行文件复制到 ProgramData，保证路径固定、便于权限收紧 */
-    char self[KG_PATH_MAX], target[KG_PATH_MAX];
+    /* 把可执行文件复制到 ProgramData，路径固定、便于权限收紧 */
+    char self[KG_PATH_MAX];
     GetModuleFileNameA(NULL, self, sizeof(self));
     kg_path_join(target, sizeof(target), dir, "kg-agent.exe");
-    if (kg_streq_ci(self, target) == 0) {
-        if (CopyFileA(self, target, FALSE)) {
+    if (!kg_streq_ci(self, target)) {
+        if (CopyFileA(self, target, FALSE))
             kg_logf(KG_LOG_INFO, "已复制到 %s", target);
-        } else {
+        else
             kg_logf(KG_LOG_WARN, "复制到 ProgramData 失败: %lu", GetLastError());
-        }
     }
 
-    quote_cmd(task_cmd, sizeof(task_cmd));
+    /* 1) 先删掉可能存在的旧服务 */
+    run_quiet("sc.exe stop KidGuard");
+    run_quiet("sc.exe delete KidGuard");
+    kg_sleep_ms(600);
+
+    /* 2) 创建服务（注意 binPath= 后必须有空格） */
     snprintf(line, sizeof(line),
-             "schtasks /Create /TN \"%s\" /TR \"%s\" /SC ONLOGON /RU SYSTEM "
-             "/RL HIGHEST /F /DELAY 0000:10",
-             KG_TASK_NAME, task_cmd);
-    int rc = run_cmd(line, TRUE);
-    if (rc != 0) {
-        kg_logf(KG_LOG_ERR, "创建计划任务失败 rc=%d", rc);
+             "sc.exe create KidGuard binPath= \"\\\"%s\\\" --service\" "
+             "start= auto obj= LocalSystem DisplayName= \"家庭管控孩子端\"",
+             target);
+    if (run_quiet(line) != 0) {
+        kg_logf(KG_LOG_WARN, "创建服务失败，退回计划任务方案");
+        return kg_install_scheduled_task(target);
+    }
+
+    run_quiet("sc.exe description KidGuard \"家庭管控孩子端\"");
+
+    /* 3) 崩溃恢复：1 分钟内失败 3 次 → 分别等 5s/10s/30s 重启 */
+    run_quiet("sc.exe failure KidGuard reset= 86400 actions= restart/5000/restart/10000/restart/30000");
+    run_quiet("sc.exe failureflag KidGuard 1");
+
+    /* 4) 启动 */
+    if (run_quiet("sc.exe start KidGuard") != 0)
+        kg_logf(KG_LOG_WARN, "服务启动返回非零，稍后由 SCM 重试");
+
+    kg_logf(KG_LOG_INFO, "Windows 服务 KidGuard 已安装（SYSTEM / 开机自启 / 崩溃重启）");
+    return 0;
+}
+
+/* 备用方案：计划任务 */
+static int kg_install_scheduled_task(const char *exe_path)
+{
+    char line[2048];
+    snprintf(line, sizeof(line),
+             "schtasks /Create /TN \"%s\" /TR \"\\\"%s\\\" --service\" /SC ONLOGON "
+             "/RU SYSTEM /RL HIGHEST /F",
+             KG_TASK_NAME, exe_path);
+    if (run_quiet(line) != 0) {
+        kg_logf(KG_LOG_ERR, "创建计划任务也失败了");
         return -1;
     }
     kg_logf(KG_LOG_INFO, "计划任务 %s 已创建（SYSTEM，开机自启）", KG_TASK_NAME);
@@ -86,9 +121,15 @@ int kg_install_service(void)
 
 int kg_uninstall_service(void)
 {
+    /* 先停并删服务 */
+    run_quiet("sc.exe stop KidGuard");
+    run_quiet("sc.exe delete KidGuard");
+    kg_sleep_ms(600);
+
+    /* 再删计划任务（备用安装方式留下的） */
     char line[512];
     snprintf(line, sizeof(line), "schtasks /Delete /TN \"%s\" /F", KG_TASK_NAME);
-    run_cmd(line, TRUE);
+    run_quiet(line);
 
     /* 停掉正在跑的实例 */
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);

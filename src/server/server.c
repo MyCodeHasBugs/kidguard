@@ -15,6 +15,7 @@
   #include <winsock2.h>
   #include <ws2tcpip.h>
   #include <windows.h>
+  #include <errno.h>
   typedef int socklen_t;
   #define KG_CLOSE_SOCKET closesocket
 #else

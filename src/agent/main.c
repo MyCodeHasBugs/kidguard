@@ -84,6 +84,14 @@ static DWORD WINAPI control_thread(LPVOID p)
     return 0;
 }
 
+/* 主工作循环：控制线程 + 网络循环 */
+void kg_run_agent_loop(void)
+{
+    HANDLE th = CreateThread(NULL, 0, control_thread, NULL, 0, NULL);
+    if (th) CloseHandle(th);
+    kg_net_loop();
+}
+
 static void hide_console(void)
 {
     HWND h = GetConsoleWindow();
@@ -165,6 +173,12 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
         hide_console();
     }
 
+    /* 服务模式：优先交给 SCM 管理（支持崩溃自动重启） */
+    if (kg_streq_ci(mode, "service")) {
+        if (kg_service_run()) goto exit_clean;
+        kg_logf(KG_LOG_INFO, "非 SCM 启动，按普通守护模式继续");
+    }
+
     /* 首次以普通权限运行：提权到 SYSTEM 常驻 */
     if (kg_streq_ci(mode, "run") && !kg_is_admin()) {
         kg_logf(KG_LOG_INFO, "需要管理员权限，尝试提权");
@@ -174,22 +188,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
         kg_logf(KG_LOG_WARN, "提权失败，以普通权限继续");
     }
 
-    /* 计划任务拉起时，若任务不存在就补建（防止被手工删除） */
-    if (kg_is_admin() && kg_streq_ci(mode, "service")) {
-        char line[512];
-        snprintf(line, sizeof(line), "schtasks /Query /TN \"%s\" >nul 2>&1", "KidGuardAgent");
-        if (run_quiet(line) != 0) {
-            kg_logf(KG_LOG_WARN, "计划任务缺失，尝试重建");
-            kg_install_service();
-        }
-    }
-
-    {
-        HANDLE th = CreateThread(NULL, 0, control_thread, NULL, 0, NULL);
-        if (th) CloseHandle(th);
-    }
-
-    kg_net_loop();
+    kg_run_agent_loop();
 
 exit_clean:
     kg_lock_shutdown();

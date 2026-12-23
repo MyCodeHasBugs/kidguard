@@ -11,7 +11,14 @@
 #ifndef KG_COMMON_H
 #define KG_COMMON_H
 
+/* winsock2 必须排在 windows.h 之前：windows.h 会拉进 winsock.h，
+   两者同时存在会冲突（SOCKET 等类型重复定义）。
+   WIN32_LEAN_AND_MEAN 下 windows.h 不会包含 winsock，所以这里要显式引入。 */
+#ifndef _WINSOCK2API_
+#define _WINSOCK2API_
+#endif
 #define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
 #include <windows.h>
 #include <stdint.h>
 #include <stdio.h>

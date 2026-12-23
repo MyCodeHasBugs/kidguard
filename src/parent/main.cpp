@@ -61,7 +61,7 @@ static void from_ansi(const char *ansi, char *out, int outsz)
     out[0] = '\0';
     if (!ansi || !*ansi) return;
     wchar_t w[1024];
-    int n = MultiByteToWideChar(CP_ACP, 0, ani, -1, w, 1024);
+    int n = MultiByteToWideChar(CP_ACP, 0, ansi, -1, w, 1024);
     if (n <= 0) return;
     WideCharToMultiByte(CP_UTF8, 0, w, -1, out, outsz, NULL, NULL);
 }
@@ -69,14 +69,36 @@ static void from_ansi(const char *ansi, char *out, int outsz)
 /* ---------------- GDI+ 助手 ---------------- */
 static Gdiplus::Graphics *g_gfx;
 
+/*
+ * 圆角矩形路径。
+ * GDI+ 1.0 没有 FillRoundedRectangle / DrawRoundedRectangle，
+ * 用 GraphicsPath 四段圆弧拼出来。
+ */
+static void build_round_path(Gdiplus::GraphicsPath &path, const RECT *r, REAL radius)
+{
+    REAL x = (REAL)r->left, y = (REAL)r->top;
+    REAL w = (REAL)(r->right - r->left), h = (REAL)(r->bottom - r->top);
+    if (w <= 0 || h <= 0) return;
+    if (radius * 2 > w) radius = (REAL)(w / 2);
+    if (radius * 2 > h) radius = (REAL)(h / 2);
+    REAL d = radius * 2;
+
+    path.Reset();
+    path.AddArc(x,         y,         d, d, 180, 90);
+    path.AddArc(x + w - d, y,         d, d, 270, 90);
+    path.AddArc(x + w - d, y + h - d, d, d,   0, 90);
+    path.AddArc(x,         y + h - d, d, d,  90, 90);
+    path.CloseFigure();
+}
+
 static void fill_round(HDC hdc, const RECT *r, int radius, COLORREF color)
 {
     if (!g_gfx) return;
     Gdiplus::SolidBrush br(Gdiplus::Color(color));
     g_gfx->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    g_gfx->FillRoundedRectangle(&br, (Gdiplus::REAL)r->left, (Gdiplus::REAL)r->top,
-                               (Gdiplus::REAL)(r->right - r->left),
-                               (Gdiplus::REAL)(r->bottom - r->top), (Gdiplus::REAL)radius);
+    Gdiplus::GraphicsPath path;
+    build_round_path(path, r, (Gdiplus::REAL)radius);
+    g_gfx->FillPath(&br, &path);
 }
 
 static void stroke_round(HDC hdc, const RECT *r, int radius, COLORREF color, int width)
@@ -84,9 +106,9 @@ static void stroke_round(HDC hdc, const RECT *r, int radius, COLORREF color, int
     if (!g_gfx) return;
     Gdiplus::Pen pen(Gdiplus::Color(color), width);
     g_gfx->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    g_gfx->DrawRoundedRectangle(&pen, (Gdiplus::REAL)r->left, (Gdiplus::REAL)r->top,
-                                (Gdiplus::REAL)(r->right - r->left),
-                                (Gdiplus::REAL)(r->bottom - r->top), (Gdiplus::REAL)radius);
+    Gdiplus::GraphicsPath path;
+    build_round_path(path, r, (Gdiplus::REAL)radius);
+    g_gfx->DrawPath(&pen, &path);
 }
 
 /* UTF-8 -> UTF-16：GDI+ 的 DrawString / MeasureString 只接受宽字符 */
@@ -107,13 +129,13 @@ static void text_out(HDC hdc, const char *s, int x, int y, int w, int h,
     if (!to_wide(s, wide, 1024)) return;
 
     Gdiplus::FontFamily ff(L"Microsoft YaHei UI");
-    Gdiplus::Font font(&ff, (Gdiplus::REAL)size, Gdiplus::FontStyle::Regular, Gdiplus::UnitPixel);
+    Gdiplus::Font font(&ff, (Gdiplus::REAL)size, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
     Gdiplus::SolidBrush br(Gdiplus::Color(color));
     Gdiplus::RectF rf((Gdiplus::REAL)x, (Gdiplus::REAL)y, (Gdiplus::REAL)w, (Gdiplus::REAL)h);
     Gdiplus::StringFormat sf;
-    sf.SetAlignment(Gdiplus::StringAlignment::Near);
-    sf.SetLineAlignment(Gdiplus::StringAlignment::Near);
-    sf.SetTrimming(Gdiplus::StringTrimming::EllipsisCharacter);
+    sf.SetAlignment(Gdiplus::StringAlignmentNear);
+    sf.SetLineAlignment(Gdiplus::StringAlignmentNear);
+    sf.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
     g_gfx->SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
     g_gfx->DrawString(wide, -1, &font, &rf, &sf, &br);
 }
@@ -127,7 +149,7 @@ static void measure_text(HDC hdc, const char *s, int size, int *w, int *h)
     if (!to_wide(s, wide, 1024)) return;
 
     Gdiplus::FontFamily ff(L"Microsoft YaHei UI");
-    Gdiplus::Font font(&ff, (Gdiplus::REAL)size, Gdiplus::FontStyle::Regular, Gdiplus::UnitPixel);
+    Gdiplus::Font font(&ff, (Gdiplus::REAL)size, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
     Gdiplus::RectF rf(0, 0, 10000, 200);
     Gdiplus::StringFormat sf;
     Gdiplus::RectF measured;
@@ -434,6 +456,15 @@ void kg_ui_paint(HWND hwnd)
 }
 
 /* ---------------- 命中测试 ---------------- */
+/* Win32 的 PtInRect(RECT*, POINT) 是两参数版本 */
+static bool hit(const RECT *r, int mx, int my)
+{
+    POINT p;
+    p.x = mx;
+    p.y = my;
+    return PtInRect(r, p) != 0;
+}
+
 int kg_ui_hit_test(HWND hwnd, int mx, int my, int *out_action, int *out_index)
 {
     RECT rc = side_rect(hwnd);
@@ -444,7 +475,7 @@ int kg_ui_hit_test(HWND hwnd, int mx, int my, int *out_action, int *out_index)
     if (mx < 200) {
         for (int i = 0; i < PAGE_COUNT; i++) {
             RECT r = { 12, 100 + i * 48, 188, 100 + i * 48 + 38 };
-            if (PtInRect(&r, mx, my)) { *out_action = KG_ACT_NAV; *out_index = i; return 1; }
+            if (hit(&r, mx, my)) { *out_action = KG_ACT_NAV; *out_index = i; return 1; }
         }
         return 0;
     }
@@ -453,13 +484,13 @@ int kg_ui_hit_test(HWND hwnd, int mx, int my, int *out_action, int *out_index)
         int y = 96;
         for (int i = 0; i < g_parent.device_count; i++) {
             RECT card = { rc.left + 28, y, rc.right - 28, y + 92 };
-            if (PtInRect(&card, mx, my)) {
+            if (hit(&card, mx, my)) {
                 g_parent.sel_device = i;
                 RECT b1 = { card.right - 230, card.top + 30, card.right - 140, card.top + 62 };
                 RECT b2 = { card.right - 128, card.top + 30, card.right - 28, card.top + 62 };
-                if (PtInRect(&b1, mx, my)) {
+                if (hit(&b1, mx, my)) {
                     *out_action = g_parent.devices[i].locked ? KG_ACT_UNLOCK : KG_ACT_LOCK;
-                } else if (PtInRect(&b2, mx, my)) {
+                } else if (hit(&b2, mx, my)) {
                     *out_action = KG_ACT_UNINSTALL_DEV;
                 } else {
                     *out_action = KG_ACT_NONE;
@@ -477,27 +508,27 @@ int kg_ui_hit_test(HWND hwnd, int mx, int my, int *out_action, int *out_index)
         RECT b2 = { rc.left + 182, 252, rc.left + 302, 296 };
         RECT b3 = { rc.left + 316, 252, rc.left + 470, 296 };
         RECT b4 = { rc.left + 484, 252, rc.left + 620, 296 };
-        if (PtInRect(&sw, mx, my))  { *out_action = KG_ACT_TOGGLE_SCHEDULE; *out_index = 0; return 1; }
-        if (PtInRect(&sw2, mx, my)) { *out_action = KG_ACT_TOGGLE_SCHEDULE; *out_index = 1; return 1; }
-        if (PtInRect(&b1, mx, my))  { *out_action = KG_ACT_LOCK;   return 1; }
-        if (PtInRect(&b2, mx, my))  { *out_action = KG_ACT_UNLOCK; return 1; }
-        if (PtInRect(&b3, mx, my))  { *out_action = KG_ACT_PUSH;   return 1; }
-        if (PtInRect(&b4, mx, my))  { *out_action = KG_ACT_PIN;    return 1; }
+        if (hit(&sw, mx, my))  { *out_action = KG_ACT_TOGGLE_SCHEDULE; *out_index = 0; return 1; }
+        if (hit(&sw2, mx, my)) { *out_action = KG_ACT_TOGGLE_SCHEDULE; *out_index = 1; return 1; }
+        if (hit(&b1, mx, my))  { *out_action = KG_ACT_LOCK;   return 1; }
+        if (hit(&b2, mx, my))  { *out_action = KG_ACT_UNLOCK; return 1; }
+        if (hit(&b3, mx, my))  { *out_action = KG_ACT_PUSH;   return 1; }
+        if (hit(&b4, mx, my))  { *out_action = KG_ACT_PIN;    return 1; }
     } else if (g_page == 2) {
         RECT c1 = { rc.left + 28, 92, rc.right - 28, rc.bottom - 40 };
         int y = c1.top + 52;
         for (int i = 0; i < g_parent.rules.kill_count; i++) {
             RECT row = { c1.left + 22, y, c1.right - 22, y + 40 };
             RECT del = { row.right - 44, row.top + 8, row.right - 8, row.bottom - 8 };
-            if (PtInRect(&del, mx, my)) { *out_action = KG_ACT_DEL_KILL; *out_index = i; return 1; }
+            if (hit(&del, mx, my)) { *out_action = KG_ACT_DEL_KILL; *out_index = i; return 1; }
             y += 44;
         }
         RECT add = { c1.right - 150, c1.bottom - 56, c1.right - 22, c1.bottom - 20 };
-        if (PtInRect(&add, mx, my)) { *out_action = KG_ACT_ADD_KILL; return 1; }
+        if (hit(&add, mx, my)) { *out_action = KG_ACT_ADD_KILL; return 1; }
     } else if (g_page == 4) {
         RECT c1 = { rc.left + 28, 92, rc.right - 28, 300 };
         RECT b1 = { c1.right - 180, c1.bottom - 56, c1.right - 22, c1.bottom - 20 };
-        if (PtInRect(&b1, mx, my)) { *out_action = KG_ACT_SAVE; return 1; }
+        if (hit(&b1, mx, my)) { *out_action = KG_ACT_SAVE; return 1; }
     }
     return 1;
 }

@@ -43,7 +43,7 @@ cl %CFLAGS% /Iinclude /Isrc\agent /c src\agent\control.c         /Fo"%OBJ%\agent
 cl %CFLAGS% /Iinclude /Isrc\agent /c src\agent\lockwin.c         /Fo"%OBJ%\agent_lockwin.obj"   || exit /b 1
 cl %CFLAGS% /Iinclude /Isrc\agent /c src\agent\elevate.c         /Fo"%OBJ%\agent_elevate.obj"   || exit /b 1
 cl %CFLAGS% /Iinclude /Isrc\agent /c src\agent\watchdog.c        /Fo"%OBJ%\agent_watchdog.obj"  || exit /b 1
-cl %CFLAGS% /Iinclude /Isrc\injector /c src\injector\injector.c   /Fo"%OBJ%\agent_injector.obj"  || exit /b 1
+cl %CFLAGS% /Iinclude /Isrc\agent /Isrc\injector /c src\injector\injector.c   /Fo"%OBJ%\agent_injector.obj"  || exit /b 1
 cl %CFLAGS% /Fe"%OUT%\kg-agent.exe" "%OBJ%\agent_*.obj" "%OBJ%\kg_common.obj" "%OBJ%\kg_protocol.obj" "%OBJ%\kg_config.obj" /link %LIBS% || exit /b 1
 
 echo [3/4] 编译 hookdll.dll...

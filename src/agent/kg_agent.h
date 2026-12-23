@@ -43,7 +43,7 @@ void kg_control_tick(void);             /* 周期任务入口：黑名单 + 时�
 int  kg_control_set_locked(int locked);
 
 /* ---- net.c ---- */
-int  kg_net_connect(void);              /* 连服务器，返回 socket */
+kg_sock kg_net_connect(void);            /* 连服务器，返回 socket 句柄 */
 void kg_net_loop(void);                 /* 主收发循环（阻塞） */
 int  kg_net_send_json(kg_json *msg);
 void kg_net_report_status(void);

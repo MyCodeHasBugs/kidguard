@@ -40,7 +40,7 @@ typedef struct {
 extern kg_parent_state g_parent;
 
 /* net.c */
-int  kg_parent_connect_server(void);
+kg_sock kg_parent_connect_server(void);
 void kg_parent_net_loop(void);
 int  kg_parent_start_listener(int port);
 void kg_parent_stop_listener(void);

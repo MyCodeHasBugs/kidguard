@@ -8,6 +8,11 @@
 #include "kg_config.h"
 #include "kg_protocol.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+
 #define KG_PARENT_TITLE "家庭管控 · 家长端"
 
 #define WM_APP_REFRESH   (WM_APP + 1)
@@ -69,5 +74,8 @@ enum {
     KG_ACT_REFRESH,
     KG_ACT_PIN
 };
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* KG_PARENT_H */

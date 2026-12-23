@@ -12,6 +12,11 @@
 
 #include "kg_common.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+
 #define KG_FRAME_HDR 4
 
 /* 连接抽象：两端都用阻塞 socket */
@@ -37,5 +42,8 @@ kg_json *kg_parse_frame(const char *buf, int len);
 kg_json *kg_msg(int cmd);
 void    kg_msg_set_int(kg_json *m, const char *k, int v);
 void    kg_msg_set_str(kg_json *m, const char *k, const char *v);
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* KG_PROTOCOL_H */

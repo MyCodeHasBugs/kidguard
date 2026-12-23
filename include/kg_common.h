@@ -23,6 +23,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+
 typedef UINT_PTR kg_sock;
 
 /* 无效 socket 句柄（等价于 INVALID_SOCKET，但公共层不引 winsock） */
@@ -156,5 +161,8 @@ ULONGLONG kg_now_ms(void);
 
 /* 单实例互斥体，返回 NULL 表示已有实例在跑 */
 HANDLE    kg_single_instance(const char *name);
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* KG_COMMON_H */

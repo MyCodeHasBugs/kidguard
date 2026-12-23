@@ -8,6 +8,11 @@
 #include "kg_config.h"
 #include "kg_protocol.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+
 /* 锁定状态广播事件：存在 = 锁定中。hookdll.dll 用它判断是否拦截窗口恢复 */
 #define KG_LOCK_EVENT "Global\\KidGuardLockActive"
 
@@ -71,5 +76,8 @@ void kg_run_agent_loop(void);                   /* 控制线程 + 网络循环 *
 
 /* ---- elevate.c ---- */
 int  run_quiet(const char *cmd);                 /* 执行命令行并返回退出码 */
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* KG_AGENT_H */

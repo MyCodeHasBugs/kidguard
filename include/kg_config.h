@@ -8,6 +8,11 @@
 
 #include "kg_common.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+
 #define KG_MAX_KILL_ITEMS 64
 #define KG_MAX_TITLE      256
 
@@ -42,5 +47,8 @@ int      kg_rules_from_json(kg_json *j, kg_rules *r);
 
 /* 当前是否处于"应锁定"的时段 */
 int  kg_in_schedule(const kg_rules *r, int minute_of_day);
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* KG_CONFIG_H */

@@ -7,6 +7,7 @@
  *   2) 本地通道：本机监听 54501，局域网内孩子端可直接连上来。
  */
 #include "kg_parent.h"
+#include <winsock2.h>
 #include <ws2tcpip.h>
 
 #pragma comment(lib, "ws2_32.lib")
@@ -22,15 +23,15 @@ static int wsa_ensure(void)
     return 0;
 }
 
-int kg_parent_connect_server(void)
+kg_sock kg_parent_connect_server(void)
 {
     if (wsa_ensure() != 0) return -1;
 
-    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (s == INVALID_SOCKET) return INVALID_SOCKET;
+    kg_sock s = (kg_sock)socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == (kg_sock)INVALID_SOCKET) return (kg_sock)INVALID_SOCKET;
 
     BOOL ka = TRUE;
-    setsockopt(s, SOL_SOCKET, SO_KEEPALIVE, (const char *)&ka, sizeof(ka));
+    setsockopt((SOCKET)s, SOL_SOCKET, SO_KEEPALIVE, (const char *)&ka, sizeof(ka));
 
     struct sockaddr_in a;
     memset(&a, 0, sizeof(a));
@@ -41,11 +42,11 @@ int kg_parent_connect_server(void)
         return INVALID_SOCKET;
     }
     DWORD tv = 5000;
-    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&tv, sizeof(tv));
+    setsockopt((SOCKET)s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&tv, sizeof(tv));
 
-    if (connect(s, (struct sockaddr *)&a, sizeof(a)) == SOCKET_ERROR) {
-        closesocket(s);
-        return INVALID_SOCKET;
+    if (connect((SOCKET)s, (struct sockaddr *)&a, sizeof(a)) == SOCKET_ERROR) {
+        closesocket((SOCKET)s);
+        return (kg_sock)INVALID_SOCKET;
     }
     g_parent.server = s;
     return s;
@@ -55,7 +56,7 @@ int kg_parent_connect_server(void)
  * 包装成 KG_CMD_CHILD，原命令码放进 "op"，由服务器解包后转发。 */
 int kg_parent_send_to_device(const char *dev, kg_json *cmd)
 {
-    if (!cmd || g_parent.server == INVALID_SOCKET) return -1;
+    if (!cmd || g_parent.server == (kg_sock)INVALID_SOCKET) return -1;
     int orig = kg_json_int(cmd, "cmd", 0);
     kg_json_set(cmd, "op",   kg_json_new_num(orig));
     kg_json_set(cmd, "cmd",  kg_json_new_num(KG_CMD_CHILD));
@@ -151,9 +152,9 @@ void kg_parent_net_loop(void)
     int len = 0;
 
     while (g_parent.stop_event && WaitForSingleObject(g_parent.stop_event, 0) == WAIT_TIMEOUT) {
-        if (g_parent.server == INVALID_SOCKET) {
-            SOCKET s = kg_parent_connect_server();
-            if (s == INVALID_SOCKET) { kg_sleep_ms(5000); continue; }
+        if (g_parent.server == (kg_sock)INVALID_SOCKET) {
+            kg_sock s = kg_parent_connect_server();
+            if (s == (kg_sock)INVALID_SOCKET) { kg_sleep_ms(5000); continue; }
             /* 注册为家长端 */
             kg_json *hello = kg_msg(KG_CMD_HELLO);
             kg_json_set(hello, "role", kg_json_new_str("parent"));
@@ -173,7 +174,7 @@ void kg_parent_net_loop(void)
         }
 
         DWORD tv = 500;
-        setsockopt(g_parent.server, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof(tv));
+        setsockopt((SOCKET)g_parent.server, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof(tv));
         int r = kg_recv_frame(g_parent.server, buf, (int)sizeof(buf) - 1, &len);
         if (r == 0) {
             kg_json *m = kg_parse_frame(buf, len);
@@ -182,31 +183,31 @@ void kg_parent_net_loop(void)
         } else {
             int err = WSAGetLastError();
             if (err != WSAETIMEDOUT && err != WSAEWOULDBLOCK) {
-                closesocket(g_parent.server);
+                closesocket((SOCKET)g_parent.server);
                 g_parent.server = INVALID_SOCKET;
                 device_mark_offline();
                 kg_sleep_ms(3000);
             }
         }
     }
-    if (g_parent.server != INVALID_SOCKET) {
-        closesocket(g_parent.server);
+    if (g_parent.server != (kg_sock)INVALID_SOCKET) {
+        closesocket((SOCKET)g_parent.server);
         g_parent.server = INVALID_SOCKET;
     }
 }
 
 /* ---------------- 本地监听 ---------------- */
 
-static SOCKET g_acc = INVALID_SOCKET;
+static kg_sock g_acc = (kg_sock)INVALID_SOCKET;
 
 int kg_parent_start_listener(int port)
 {
     if (wsa_ensure() != 0) return -1;
-    g_acc = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (g_acc == INVALID_SOCKET) return -1;
+    g_acc = (kg_sock)socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (g_acc == (kg_sock)INVALID_SOCKET) return -1;
 
     BOOL reu = TRUE;
-    setsockopt(g_acc, SOL_SOCKET, SO_REUSEADDR, (const char *)&reu, sizeof(reu));
+    setsockopt((SOCKET)g_acc, SOL_SOCKET, SO_REUSEADDR, (const char *)&reu, sizeof(reu));
 
     struct sockaddr_in a;
     memset(&a, 0, sizeof(a));
@@ -214,18 +215,18 @@ int kg_parent_start_listener(int port)
     a.sin_port = htons((unsigned short)port);
     a.sin_addr.s_addr = INADDR_ANY;
 
-    if (bind(g_acc, (struct sockaddr *)&a, sizeof(a)) == SOCKET_ERROR) {
-        closesocket(g_acc);
-        g_acc = INVALID_SOCKET;
+    if (bind((SOCKET)g_acc, (struct sockaddr *)&a, sizeof(a)) == SOCKET_ERROR) {
+        closesocket((SOCKET)g_acc);
+        g_acc = (kg_sock)INVALID_SOCKET;
         return -1;
     }
-    if (listen(g_acc, 16) == SOCKET_ERROR) {
-        closesocket(g_acc);
-        g_acc = INVALID_SOCKET;
+    if (listen((SOCKET)g_acc, 16) == SOCKET_ERROR) {
+        closesocket((SOCKET)g_acc);
+        g_acc = (kg_sock)INVALID_SOCKET;
         return -1;
     }
     DWORD tv = 500;
-    setsockopt(g_acc, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof(tv));
+    setsockopt((SOCKET)g_acc, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof(tv));
     g_parent.listener = g_acc;
     return g_acc;
 }
@@ -233,9 +234,9 @@ int kg_parent_start_listener(int port)
 void kg_parent_stop_listener(void)
 {
     if (g_acc != INVALID_SOCKET) {
-        closesocket(g_acc);
-        g_acc = INVALID_SOCKET;
-        g_parent.listener = INVALID_SOCKET;
+        closesocket((SOCKET)g_acc);
+        g_acc = (kg_sock)INVALID_SOCKET;
+        g_parent.listener = (kg_sock)INVALID_SOCKET;
     }
 }
 
@@ -251,7 +252,7 @@ int kg_parent_push_rules(const char *dev)
 
 void kg_parent_refresh_devices(void)
 {
-    if (g_parent.server == INVALID_SOCKET) return;
+    if (g_parent.server == (kg_sock)INVALID_SOCKET) return;
     kg_json *req = kg_msg(KG_CMD_CHILD);
     kg_json_set(req, "target", kg_json_new_str("*"));
     kg_json_set(req, "op", kg_json_new_str("list"));

@@ -5,6 +5,7 @@
  * 帧格式见 kg_protocol.h。
  */
 #include "kg_agent.h"
+#include <winsock2.h>
 #include <ws2tcpip.h>
 
 #pragma comment(lib, "ws2_32.lib")
@@ -20,16 +21,16 @@ static int wsa_init(void)
     return 0;
 }
 
-int kg_net_connect(void)
+kg_sock kg_net_connect(void)
 {
-    if (wsa_init() != 0) { kg_logf(KG_LOG_ERR, "WSAStartup 失败"); return INVALID_SOCKET; }
+    if (wsa_init() != 0) { kg_logf(KG_LOG_ERR, "WSAStartup 失败"); return (kg_sock)INVALID_SOCKET; }
 
-    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (s == INVALID_SOCKET) { kg_logf(KG_LOG_ERR, "socket 失败"); return INVALID_SOCKET; }
+    kg_sock s = (kg_sock)socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == (kg_sock)INVALID_SOCKET) { kg_logf(KG_LOG_ERR, "socket 失败"); return (kg_sock)INVALID_SOCKET; }
 
     /* 启用 keepalive，检测半开连接 */
     BOOL ka = TRUE;
-    setsockopt(s, SOL_SOCKET, SO_KEEPALIVE, (const char *)&ka, sizeof(ka));
+    setsockopt((SOCKET)s, SOL_SOCKET, SO_KEEPALIVE, (const char *)&ka, sizeof(ka));
 
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
@@ -43,13 +44,13 @@ int kg_net_connect(void)
 
     /* 连接超时 5 秒 */
     DWORD tv = 5000;
-    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&tv, sizeof(tv));
+    setsockopt((SOCKET)s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&tv, sizeof(tv));
 
-    if (connect(s, (struct sockaddr *)&addr, sizeof(addr)) == SOCKET_ERROR) {
+    if (connect((SOCKET)s, (struct sockaddr *)&addr, sizeof(addr)) == SOCKET_ERROR) {
         kg_logf(KG_LOG_WARN, "连接服务器 %s:%d 失败 (WSA %d)",
                 KG_SERVER_HOST, KG_SERVER_PORT, WSAGetLastError());
-        closesocket(s);
-        return INVALID_SOCKET;
+        closesocket((SOCKET)s);
+        return (kg_sock)INVALID_SOCKET;
     }
     kg_logf(KG_LOG_INFO, "已连接服务器 %s:%d", KG_SERVER_HOST, KG_SERVER_PORT);
     return s;
@@ -183,9 +184,9 @@ void kg_net_loop(void)
     int  len = 0;
 
     while (InterlockedCompareExchange(&g_agent.running, 0, 0)) {
-        if (g_agent.sock == INVALID_SOCKET) {
+        if (g_agent.sock == (kg_sock)INVALID_SOCKET) {
             g_agent.sock = kg_net_connect();
-            if (g_agent.sock == INVALID_SOCKET) {
+            if (g_agent.sock == (kg_sock)INVALID_SOCKET) {
                 kg_sleep_ms(5000);
                 continue;
             }
@@ -201,7 +202,7 @@ void kg_net_loop(void)
 
         /* recv 超时 1 秒，方便定期 tick */
         DWORD tv = 1000;
-        setsockopt(g_agent.sock, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof(tv));
+        setsockopt((SOCKET)g_agent.sock, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof(tv));
 
         int r = kg_recv_frame(g_agent.sock, buf, (int)sizeof(buf) - 1, &len);
         if (r == 0) {
@@ -216,14 +217,14 @@ void kg_net_loop(void)
             int err = WSAGetLastError();
             if (err != WSAETIMEDOUT && err != WSAEWOULDBLOCK) {
                 kg_logf(KG_LOG_WARN, "连接断开 (WSA %d)，3 秒后重连", err);
-                closesocket(g_agent.sock);
+                closesocket((SOCKET)g_agent.sock);
                 g_agent.sock = INVALID_SOCKET;
                 kg_sleep_ms(3000);
             }
         }
     }
-    if (g_agent.sock != INVALID_SOCKET) {
-        closesocket(g_agent.sock);
+    if (g_agent.sock != (kg_sock)INVALID_SOCKET) {
+        closesocket((SOCKET)g_agent.sock);
         g_agent.sock = INVALID_SOCKET;
     }
 }

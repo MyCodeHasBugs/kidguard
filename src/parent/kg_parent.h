@@ -26,8 +26,8 @@ typedef struct {
 typedef struct {
     kg_device devices[64];
     int       device_count;
-    SOCKET    server;            /* 到服务器的长连接 */
-    SOCKET    listener;          /* 本地监听 */
+    kg_sock   server;            /* 到服务器的长连接 */
+    kg_sock   listener;          /* 本地监听 */
     HANDLE    stop_event;
     int       sel_device;        /* 当前选中的设备下标 */
     kg_rules  rules;             /* 即将下发的规则 */

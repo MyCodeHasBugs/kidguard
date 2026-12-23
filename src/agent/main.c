@@ -115,7 +115,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
     kg_logf(KG_LOG_INFO, "启动 mode=%s admin=%d", mode, kg_is_admin());
 
     memset(&g_agent, 0, sizeof(g_agent));
-    g_agent.sock = INVALID_SOCKET;
+    g_agent.sock = (kg_sock)INVALID_SOCKET;
     InterlockedExchange(&g_agent.running, 1);
     make_device_id(g_agent.device_id, sizeof(g_agent.device_id));
     {

@@ -3,9 +3,13 @@
  */
 #include "kg_protocol.h"
 
-int kg_send_frame(SOCKET s, const char *payload, int len)
+/* 网络层才引 winsock：ws2tcpip.h 会带上 winsock2.h 与全部 socket 声明 */
+#include <winsock2.h>
+#include <ws2tcpip.h>
+
+int kg_send_frame(kg_sock s, const char *payload, int len)
 {
-    if (s == INVALID_SOCKET || len < 0) return -1;
+    if (s == (kg_sock)INVALID_SOCKET || len < 0) return -1;
     unsigned char hdr[KG_FRAME_HDR];
     unsigned int  n = (unsigned int)len;
     hdr[0] = (unsigned char)((n >> 24) & 0xFF);
@@ -15,31 +19,31 @@ int kg_send_frame(SOCKET s, const char *payload, int len)
 
     int sent = 0;
     while (sent < KG_FRAME_HDR) {
-        int r = send(s, (const char *)hdr + sent, KG_FRAME_HDR - sent, 0);
+        int r = send((SOCKET)s, (const char *)hdr + sent, KG_FRAME_HDR - sent, 0);
         if (r <= 0) return -1;
         sent += r;
     }
     sent = 0;
     while (sent < len) {
-        int r = send(s, payload + sent, len - sent, 0);
+        int r = send((SOCKET)s, payload + sent, len - sent, 0);
         if (r <= 0) return -1;
         sent += r;
     }
     return KG_FRAME_HDR + len;
 }
 
-static int recv_exact(SOCKET s, char *buf, int len)
+static int recv_exact(kg_sock s, char *buf, int len)
 {
     int got = 0;
     while (got < len) {
-        int r = recv(s, buf + got, len - got, 0);
+        int r = recv((SOCKET)s, buf + got, len - got, 0);
         if (r <= 0) return -1;
         got += r;
     }
     return got;
 }
 
-int kg_recv_frame(SOCKET s, char *out, int out_cap, int *out_len)
+int kg_recv_frame(kg_sock s, char *out, int out_cap, int *out_len)
 {
     unsigned char hdr[KG_FRAME_HDR];
     if (recv_exact(s, (char *)hdr, KG_FRAME_HDR) != KG_FRAME_HDR) return -1;

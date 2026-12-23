@@ -11,20 +11,19 @@
 #ifndef KG_COMMON_H
 #define KG_COMMON_H
 
-/* winsock2 必须排在 windows.h 之前：windows.h 会拉进 winsock.h，
-   两者同时存在会冲突（SOCKET 等类型重复定义）。
-   WIN32_LEAN_AND_MEAN 下 windows.h 不会包含 winsock，所以这里要显式引入。
-   注意：不要提前 #define _WINSOCK2API_ —— MSVC 的 winsock2.h 整个文件被
-   这个宏包着，提前定义会让所有声明被跳过，SOCKET 直接不存在。 */
+/* 分层原则：公共头不引入网络头。
+   socket 句柄统一用 kg_sock（UINT_PTR），只有 net.c 之类的网络层才 include
+   winsock2.h —— 避免公共头与 winsock/windows 的包含顺序纠缠。 */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
-#include <winsock2.h>
 #include <windows.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+typedef UINT_PTR kg_sock;
 
 #define KG_APP_NAME        "KidGuard"
 #define KG_APP_TITLE       "家庭管控"

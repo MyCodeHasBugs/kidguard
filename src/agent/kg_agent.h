@@ -16,7 +16,7 @@ typedef struct {
     kg_rules rules;
     char     device_id[64];      /* 本机标识 */
     char     dev_name[128];      /* 设备名（计算机名） */
-    SOCKET   sock;
+    kg_sock  sock;
     BOOL     locked;             /* 当前是否处于锁定状态 */
     HMODULE  hook_dll;           /* 已加载的 hook dll（若启用注入） */
     volatile LONG running;

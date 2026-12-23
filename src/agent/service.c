@@ -15,6 +15,7 @@
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <winsvc.h>      /* LPSERVICE_MAIN / SERVICE_STATUS 等，windows.h 不含 */
 #include "kg_agent.h"
 
 static SERVICE_STATUS        g_status;

@@ -146,22 +146,38 @@ static void text_out(HDC hdc, const char *s, int x, int y, int w, int h,
     g_gfx->DrawString(wide, -1, &font, rf, &sf, &br);
 }
 
-/* 文本测量（像素） */
+/*
+ * 文本测量（像素）。
+ * 用 Win32 的 GetTextExtentPoint32W 而不是 GDI+ 的 MeasureString：
+ * 后者的重载在部分 SDK 版本上解析不稳，而且这里只需要一个宽度。
+ */
 static void measure_text(HDC hdc, const char *s, int size, int *w, int *h)
 {
     *w = *h = 0;
-    if (!g_gfx || !s) return;
+    if (!s || !*s) return;
     wchar_t wide[1024];
     if (!to_wide(s, wide, 1024)) return;
 
-    Gdiplus::FontFamily ff(L"Microsoft YaHei UI");
-    Gdiplus::Font font(&ff, (Gdiplus::REAL)size, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-    Gdiplus::RectF rf(0, 0, 10000, 200);
-    Gdiplus::StringFormat sf;
-    Gdiplus::RectF measured;
-    Gdiplus::Graphics::MeasureString(g_gfx, wide, -1, &font, rf, &sf, &measured, nullptr);
-    *w = (int)measured.Width;
-    *h = (int)measured.Height;
+    HFONT f = CreateFontW(-size, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                           DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                           CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
+                           L"Microsoft YaHei UI");
+    if (!f) return;
+
+    HDC tmp = CreateCompatibleDC(hdc);
+    if (!tmp) { DeleteObject(f); return; }
+    HFONT old = (HFONT)SelectObject(tmp, f);
+
+    SIZE sz;
+    sz.cx = sz.cy = 0;
+    GetTextExtentPoint32W(tmp, wide, 0, &sz);
+
+    SelectObject(tmp, old);
+    DeleteDC(tmp);
+    DeleteObject(f);
+
+    *w = (int)sz.cx;
+    *h = (int)sz.cy;
 }
 
 static void draw_text_mid(HDC hdc, const char *s, const RECT *r, COLORREF color,

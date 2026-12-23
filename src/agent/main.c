@@ -12,6 +12,7 @@
  */
 #include "kg_agent.h"
 #include <tlhelp32.h>
+#include <shellapi.h>     /* ShellExecuteExW：安装后拉起 launcher */
 
 #define KG_MUTEX_LAUNCHER "KidGuardLauncher"
 #define KG_MUTEX_WORKER   "KidGuardWorker"

@@ -7,6 +7,7 @@
 #include "kg_parent.h"
 #include <commctrl.h>
 #include <windowsx.h>
+#include <objidl.h>    /* GDI+ 前置：IStream 等 COM 基础类型 */
 #include <gdiplus.h>
 
 #pragma comment(lib, "gdiplus.lib")
@@ -42,6 +43,29 @@ static int    g_hover = 0;
 
 static void toast(HWND hwnd, const char *text);
 
+/* 原生 Edit 控件走 ANSI：UTF-8 -> ANSI(CP_ACP) 才不会在中文系统上乱码 */
+static void to_ansi(const char *utf8, char *out, int outsz)
+{
+    if (!out || outsz <= 0) return;
+    out[0] = '\0';
+    if (!utf8 || !*utf8) return;
+    wchar_t w[1024];
+    int n = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, w, 1024);
+    if (n <= 0) return;
+    WideCharToMultiByte(CP_ACP, 0, w, -1, out, outsz, NULL, NULL);
+}
+
+static void from_ansi(const char *ansi, char *out, int outsz)
+{
+    if (!out || outsz <= 0) return;
+    out[0] = '\0';
+    if (!ansi || !*ansi) return;
+    wchar_t w[1024];
+    int n = MultiByteToWideChar(CP_ACP, 0, ani, -1, w, 1024);
+    if (n <= 0) return;
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, out, outsz, NULL, NULL);
+}
+
 /* ---------------- GDI+ 助手 ---------------- */
 static Gdiplus::Graphics *g_gfx;
 
@@ -65,11 +89,23 @@ static void stroke_round(HDC hdc, const RECT *r, int radius, COLORREF color, int
                                 (Gdiplus::REAL)(r->bottom - r->top), (Gdiplus::REAL)radius);
 }
 
+/* UTF-8 -> UTF-16：GDI+ 的 DrawString / MeasureString 只接受宽字符 */
+static int to_wide(const char *s, wchar_t *out, int outsz)
+{
+    if (!s || !out || outsz <= 0) return 0;
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, out, outsz);
+    if (n <= 0) { out[0] = L'\0'; return 0; }
+    return n;
+}
+
 static void text_out(HDC hdc, const char *s, int x, int y, int w, int h,
                      COLORREF color, int size, int weight, const char *face)
 {
     (void)face; (void)weight;
     if (!g_gfx || !s) return;
+    wchar_t wide[1024];
+    if (!to_wide(s, wide, 1024)) return;
+
     Gdiplus::FontFamily ff(L"Microsoft YaHei UI");
     Gdiplus::Font font(&ff, (Gdiplus::REAL)size, Gdiplus::FontStyle::Regular, Gdiplus::UnitPixel);
     Gdiplus::SolidBrush br(Gdiplus::Color(color));
@@ -79,7 +115,7 @@ static void text_out(HDC hdc, const char *s, int x, int y, int w, int h,
     sf.SetLineAlignment(Gdiplus::StringAlignment::Near);
     sf.SetTrimming(Gdiplus::StringTrimming::EllipsisCharacter);
     g_gfx->SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
-    g_gfx->DrawString(s, -1, &font, &rf, &sf, &br);
+    g_gfx->DrawString(wide, -1, &font, &rf, &sf, &br);
 }
 
 /* 文本测量（像素） */
@@ -87,13 +123,17 @@ static void measure_text(HDC hdc, const char *s, int size, int *w, int *h)
 {
     *w = *h = 0;
     if (!g_gfx || !s) return;
+    wchar_t wide[1024];
+    if (!to_wide(s, wide, 1024)) return;
+
     Gdiplus::FontFamily ff(L"Microsoft YaHei UI");
     Gdiplus::Font font(&ff, (Gdiplus::REAL)size, Gdiplus::FontStyle::Regular, Gdiplus::UnitPixel);
     Gdiplus::RectF rf(0, 0, 10000, 200);
     Gdiplus::StringFormat sf;
-    Gdiplus::Graphics::MeasureString(g_gfx, s, -1, &font, rf, &sf, NULL, NULL);
-    *w = (int)rf.Width;
-    *h = (int)rf.Height;
+    Gdiplus::RectF measured;
+    Gdiplus::Graphics::MeasureString(g_gfx, wide, -1, &font, rf, &sf, &measured, NULL);
+    *w = (int)measured.Width;
+    *h = (int)measured.Height;
 }
 
 static void draw_text_mid(HDC hdc, const char *s, const RECT *r, COLORREF color,
@@ -524,11 +564,15 @@ static void read_edits(void)
 {
     char buf[512];
     if (g_edit_title) {
-        GetWindowTextA(g_edit_title, buf, sizeof(buf));
+        char raw[512];
+        GetWindowTextA(g_edit_title, raw, sizeof(raw));
+        from_ansi(raw, buf, sizeof(buf));
         kg_strlcpy(g_parent.rules.lock_title, buf, sizeof(g_parent.rules.lock_title));
     }
     if (g_edit_note) {
-        GetWindowTextA(g_edit_note, buf, sizeof(buf));
+        char raw[512];
+        GetWindowTextA(g_edit_note, raw, sizeof(raw));
+        from_ansi(raw, buf, sizeof(buf));
         kg_strlcpy(g_parent.rules.lock_note, buf, sizeof(g_parent.rules.lock_note));
     }
     if (g_edit_host) {
@@ -611,8 +655,9 @@ static void do_action(int action, int index)
         break;
 
     case KG_ACT_ADD_KILL: {
-        char buf[256];
-        GetWindowTextA(g_edit_kill, buf, sizeof(buf));
+        char raw[256], buf[256];
+        GetWindowTextA(g_edit_kill, raw, sizeof(raw));
+        from_ansi(raw, buf, sizeof(buf));
         char *p = buf;
         while (*p == ' ' || *p == '\t') p++;
         if (!*p) { toast(g_parent.hwnd, "请输入程序名，例如 steam.exe"); break; }
@@ -665,6 +710,13 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_edit_host  = make_edit(hwnd, 104);
         g_edit_port  = make_edit(hwnd, 105);
         g_edit_lport = make_edit(hwnd, 106);
+        {
+            char ansi[512];
+            to_ansi(g_parent.rules.lock_title, ansi, sizeof(ansi));
+            SetWindowTextA(g_edit_title, ansi);
+            to_ansi(g_parent.rules.lock_note, ansi, sizeof(ansi));
+            SetWindowTextA(g_edit_note, ansi);
+        }
         SetWindowTextA(g_edit_host, g_parent.server_host);
         {
             char b[32];

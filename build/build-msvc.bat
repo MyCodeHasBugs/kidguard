@@ -51,7 +51,7 @@ cl %CFLAGS% /LD /Iinclude /c src\injector\hookdll.c /Fo"%OBJ%\hookdll.obj" || ex
 cl %CFLAGS% /LD /Fe"%OUT%\hookdll.dll" "%OBJ%\hookdll.obj" /link %LIBS% || exit /b 1
 
 echo [4/4] 编译家长端 kg-parent.exe...
-cl %CFLAGS% /Iinclude /Isrc\parent /c src\parent\main.c /Fo"%OBJ%\parent_main.obj" || exit /b 1
+cl %CFLAGS% /EHsc /Iinclude /Isrc\parent /c src\parent\main.cpp /Fo"%OBJ%\parent_main.obj" || exit /b 1
 cl %CFLAGS% /Iinclude /Isrc\parent /c src\parent\net.c  /Fo"%OBJ%\parent_net.obj"  || exit /b 1
 cl %CFLAGS% /Fe"%OUT%\kg-parent.exe" "%OBJ%\parent_*.obj" "%OBJ%\kg_common.obj" "%OBJ%\kg_protocol.obj" "%OBJ%\kg_config.obj" /link %LIBS% /SUBSYSTEM:WINDOWS || exit /b 1
 

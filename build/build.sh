@@ -29,8 +29,9 @@ gcc $CFLAGS -shared -Isrc/injector \
     -o "$OUT/hookdll.dll" -luser32
 
 echo "[4/4] 编译家长端 kg-parent.exe..."
-gcc $CFLAGS -Iinclude -Isrc/parent \
-    src/parent/main.c src/parent/net.c \
+# 家长端用 C++：GDI+ 只有 C++ 接口，Win32 没有等价的 C 版抗锯齿圆角绘制
+g++ $CFLAGS -Iinclude -Isrc/parent \
+    src/parent/main.cpp src/parent/net.c \
     "$OUT/kg_common.o" "$OUT/kg_protocol.o" "$OUT/kg_config.o" \
     -o "$OUT/kg-parent.exe" $LDFLAGS -mwindows
 

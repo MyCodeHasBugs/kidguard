@@ -88,7 +88,7 @@ static BOOL WINAPI hooked_ShowWindow(HWND hwnd, int nCmdShow)
 static BOOL WINAPI hooked_SetForegroundWindow(HWND hwnd)
 {
     if (is_locked()) {
-        HWND lock = FindWindowA("KidGuardLockWindow", NULL);
+        HWND lock = FindWindowW(L"KidGuardLockWindow", NULL);
         if (lock) { SetWindowPos(lock, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE); }
         return FALSE;
     }

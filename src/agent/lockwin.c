@@ -10,8 +10,8 @@
  */
 #include "kg_agent.h"
 
-#define LOCK_CLASS "KidGuardLockWindow"
-#define PIN_CLASS  "KidGuardPinWindow"
+#define LOCK_CLASS_W L"KidGuardLockWindow"
+#define PIN_CLASS_W  L"KidGuardPinWindow"
 
 static HWND         g_lock_hwnd = NULL;
 static HWND         g_pin_hwnd  = NULL;
@@ -86,17 +86,30 @@ static LRESULT CALLBACK kb_proc(int code, WPARAM wp, LPARAM lp)
 }
 
 /* ---------------- 绘制 ---------------- */
+/* 协议里中文是 UTF-8；绘制走宽字符 API，否则 GBK 系统上会显示乱码 */
+static int utf8_to_wide(const char *s, wchar_t *out, int outsz)
+{
+    if (!s || !out || outsz <= 0) return 0;
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, out, outsz);
+    if (n <= 0) { out[0] = L'\0'; return 0; }
+    return n;
+}
+
 static void draw_centered(HDC hdc, RECT *rc, const char *text,
                           HFONT font, COLORREF color, int dy)
 {
+    if (!text || !*text) return;
+    wchar_t wide[1024];
+    if (!utf8_to_wide(text, wide, 1024)) return;
+
     SetTextColor(hdc, color);
     SetBkMode(hdc, TRANSPARENT);
     HFONT old = (HFONT)SelectObject(hdc, font);
     int y = rc->top + dy;
     SIZE sz;
-    GetTextExtentPoint32A(hdc, text, 0, &sz);
+    GetTextExtentPoint32W(hdc, wide, 0, &sz);
     int x = rc->left + ((rc->right - rc->left) - sz.cx) / 2;
-    TextOutA(hdc, x, y, text, (int)strlen(text));
+    TextOutW(hdc, x, y, wide, (int)wcslen(wide));
     SelectObject(hdc, old);
 }
 
@@ -122,26 +135,26 @@ static LRESULT CALLBACK lock_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         FillRect(hdc, &bar, b2);
         DeleteObject(b2);
 
-        LOGFONT lf;
+        LOGFONTW lf;
         memset(&lf, 0, sizeof(lf));
         lf.lfHeight = -44;
         lf.lfWeight = FW_SEMIBOLD;
         lf.lfQuality = CLEARTYPE_QUALITY;
-        strcpy(lf.lfFaceName, "Microsoft YaHei UI");
-        HFONT fBig = CreateFontIndirectA(&lf);
+        lstrcpyW(lf.lfFaceName, L"Microsoft YaHei UI");
+        HFONT fBig = CreateFontIndirectW(&lf);
 
         memset(&lf, 0, sizeof(lf));
         lf.lfHeight = -20;
         lf.lfQuality = CLEARTYPE_QUALITY;
-        strcpy(lf.lfFaceName, "Microsoft YaHei UI");
-        HFONT fMid = CreateFontIndirectA(&lf);
+        lstrcpyW(lf.lfFaceName, L"Microsoft YaHei UI");
+        HFONT fMid = CreateFontIndirectW(&lf);
 
         memset(&lf, 0, sizeof(lf));
         lf.lfHeight = -72;
         lf.lfWeight = FW_LIGHT;
         lf.lfQuality = CLEARTYPE_QUALITY;
-        strcpy(lf.lfFaceName, "Consolas");
-        HFONT fClock = CreateFontIndirectA(&lf);
+        lstrcpyW(lf.lfFaceName, L"Consolas");
+        HFONT fClock = CreateFontIndirectW(&lf);
 
         int cx = (rc.right - rc.left) / 2;
         int cy = (rc.bottom - rc.top) / 2;
@@ -206,7 +219,9 @@ static LRESULT CALLBACK pin_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         SetBkMode(hdc, TRANSPARENT);
         HFONT f = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
         HFONT old = (HFONT)SelectObject(hdc, f);
-        DrawTextA(hdc, g_lock_title, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        wchar_t wide[1024];
+        if (utf8_to_wide(g_lock_title, wide, 1024))
+            DrawTextW(hdc, wide, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         SelectObject(hdc, old);
         EndPaint(hwnd, &ps);
         return 0;
@@ -233,22 +248,26 @@ static void get_virtual_screen(RECT *r)
 
 int kg_lock_init(void)
 {
-    WNDCLASSA wc;
+    WNDCLASSEXW wc;
     memset(&wc, 0, sizeof(wc));
+    wc.cbSize        = sizeof(wc);
+    wc.style         = CS_HREDRAW | CS_VREDRAW;
     wc.lpfnWndProc   = lock_proc;
     wc.hInstance     = GetModuleHandleA(NULL);
-    wc.hCursor       = LoadCursorA(NULL, IDC_ARROW);
+    wc.hCursor       = LoadCursorW(NULL, IDC_ARROW);
     wc.hbrBackground = NULL;
-    wc.lpszClassName = LOCK_CLASS;
-    if (!RegisterClassA(&wc)) {
+    wc.lpszClassName = LOCK_CLASS_W;
+    if (!RegisterClassExW(&wc)) {
         if (GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return -1;
     }
     memset(&wc, 0, sizeof(wc));
+    wc.cbSize        = sizeof(wc);
+    wc.style         = CS_HREDRAW | CS_VREDRAW;
     wc.lpfnWndProc   = pin_proc;
     wc.hInstance     = GetModuleHandleA(NULL);
     wc.hbrBackground = NULL;
-    wc.lpszClassName = PIN_CLASS;
-    RegisterClassA(&wc);
+    wc.lpszClassName = PIN_CLASS_W;
+    RegisterClassExW(&wc);
     return 0;
 }
 
@@ -262,9 +281,12 @@ int kg_lock_show(const char *title, const char *note)
     RECT vr;
     get_virtual_screen(&vr);
 
-    g_lock_hwnd = CreateWindowExA(
+    wchar_t wtitle[KG_MAX_TITLE];
+    utf8_to_wide(g_lock_title, wtitle, KG_MAX_TITLE);
+
+    g_lock_hwnd = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-        LOCK_CLASS, g_lock_title,
+        LOCK_CLASS_W, wtitle,
         WS_POPUP,
         vr.left, vr.top, vr.right - vr.left, vr.bottom - vr.top,
         NULL, NULL, GetModuleHandleA(NULL), NULL);
@@ -320,8 +342,10 @@ int kg_pin_show(const char *text)
     int w = 360, h = 64;
     int x = GetSystemMetrics(SM_CXSCREEN) - w - 40;
     int y = 60;
-    g_pin_hwnd = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-        PIN_CLASS, g_lock_title, WS_POPUP | WS_CAPTION,
+    wchar_t wtitle[KG_MAX_TITLE];
+    utf8_to_wide(g_lock_title, wtitle, KG_MAX_TITLE);
+    g_pin_hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+        PIN_CLASS_W, wtitle, WS_POPUP | WS_CAPTION,
         x, y, w, h, NULL, NULL, GetModuleHandleA(NULL), NULL);
     if (!g_pin_hwnd) return -1;
     SetWindowPos(g_pin_hwnd, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW);
@@ -342,6 +366,6 @@ void kg_lock_shutdown(void)
 {
     kg_lock_hide();
     kg_pin_hide();
-    UnregisterClassA(LOCK_CLASS, GetModuleHandleA(NULL));
-    UnregisterClassA(PIN_CLASS, GetModuleHandleA(NULL));
+    UnregisterClassW(LOCK_CLASS_W, GetModuleHandleA(NULL));
+    UnregisterClassW(PIN_CLASS_W, GetModuleHandleA(NULL));
 }

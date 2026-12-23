@@ -9,7 +9,7 @@
 
 int kg_send_frame(kg_sock s, const char *payload, int len)
 {
-    if (s == (kg_sock)INVALID_SOCKET || len < 0) return -1;
+    if (s == KG_INVALID_SOCK || len < 0) return -1;
     unsigned char hdr[KG_FRAME_HDR];
     unsigned int  n = (unsigned int)len;
     hdr[0] = (unsigned char)((n >> 24) & 0xFF);

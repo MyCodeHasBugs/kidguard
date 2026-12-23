@@ -25,6 +25,9 @@
 
 typedef UINT_PTR kg_sock;
 
+/* 无效 socket 句柄（等价于 INVALID_SOCKET，但公共层不引 winsock） */
+#define KG_INVALID_SOCK ((kg_sock)(~(UINT_PTR)0))
+
 #define KG_APP_NAME        "KidGuard"
 #define KG_APP_TITLE       "家庭管控"
 #define KG_VERSION         "1.0.0"

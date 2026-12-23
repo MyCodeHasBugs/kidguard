@@ -156,9 +156,9 @@ static void paint_side(HDC hdc, RECT rc)
     /* 底部状态 */
     RECT fr = { 12, rc.bottom - 60, 188, rc.bottom - 24 };
     char status[64];
-    snprintf(status, sizeof(status), "%s", g_parent.server != INVALID_SOCKET
+    snprintf(status, sizeof(status), "%s", g_parent.server != KG_INVALID_SOCK
              ? "服务器已连接" : "服务器未连接");
-    COLORREF c = (g_parent.server != INVALID_SOCKET) ? CLR_OK : CLR_WARN;
+    COLORREF c = (g_parent.server != KG_INVALID_SOCK) ? CLR_OK : CLR_WARN;
     RECT dot = { 24, fr.top + 6, 30, fr.top + 12 };
     fill_round(hdc, &dot, 3, c);
     RECT tr2 = { 38, fr.top, 180, fr.bottom };
@@ -740,8 +740,8 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow)
     (void)hPrev; (void)lpCmd;
 
     memset(&g_parent, 0, sizeof(g_parent));
-    g_parent.server   = INVALID_SOCKET;
-    g_parent.listener = INVALID_SOCKET;
+    g_parent.server   = KG_INVALID_SOCK;
+    g_parent.listener = KG_INVALID_SOCK;
     g_parent.sel_device = -1;
     g_parent.server_port = KG_SERVER_PORT;
     g_parent.local_port  = KG_PARENT_LISTEN;

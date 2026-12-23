@@ -23,10 +23,10 @@ static int wsa_init(void)
 
 kg_sock kg_net_connect(void)
 {
-    if (wsa_init() != 0) { kg_logf(KG_LOG_ERR, "WSAStartup 失败"); return (kg_sock)INVALID_SOCKET; }
+    if (wsa_init() != 0) { kg_logf(KG_LOG_ERR, "WSAStartup 失败"); return KG_INVALID_SOCK; }
 
     kg_sock s = (kg_sock)socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (s == (kg_sock)INVALID_SOCKET) { kg_logf(KG_LOG_ERR, "socket 失败"); return (kg_sock)INVALID_SOCKET; }
+    if (s == KG_INVALID_SOCK) { kg_logf(KG_LOG_ERR, "socket 失败"); return KG_INVALID_SOCK; }
 
     /* 启用 keepalive，检测半开连接 */
     BOOL ka = TRUE;
@@ -39,7 +39,7 @@ kg_sock kg_net_connect(void)
     if (inet_pton(AF_INET, KG_SERVER_HOST, &addr.sin_addr) != 1) {
         kg_logf(KG_LOG_ERR, "服务器地址非法: %s", KG_SERVER_HOST);
         closesocket(s);
-        return INVALID_SOCKET;
+        return KG_INVALID_SOCK;
     }
 
     /* 连接超时 5 秒 */
@@ -50,7 +50,7 @@ kg_sock kg_net_connect(void)
         kg_logf(KG_LOG_WARN, "连接服务器 %s:%d 失败 (WSA %d)",
                 KG_SERVER_HOST, KG_SERVER_PORT, WSAGetLastError());
         closesocket((SOCKET)s);
-        return (kg_sock)INVALID_SOCKET;
+        return KG_INVALID_SOCK;
     }
     kg_logf(KG_LOG_INFO, "已连接服务器 %s:%d", KG_SERVER_HOST, KG_SERVER_PORT);
     return s;
@@ -58,7 +58,7 @@ kg_sock kg_net_connect(void)
 
 int kg_net_send_json(kg_json *msg)
 {
-    if (!msg || g_agent.sock == INVALID_SOCKET) return -1;
+    if (!msg || g_agent.sock == KG_INVALID_SOCK) return -1;
     int len = 0;
     char *frame = kg_build_frame(msg, &len);
     if (!frame) return -1;
@@ -184,9 +184,9 @@ void kg_net_loop(void)
     int  len = 0;
 
     while (InterlockedCompareExchange(&g_agent.running, 0, 0)) {
-        if (g_agent.sock == (kg_sock)INVALID_SOCKET) {
+        if (g_agent.sock == KG_INVALID_SOCK) {
             g_agent.sock = kg_net_connect();
-            if (g_agent.sock == (kg_sock)INVALID_SOCKET) {
+            if (g_agent.sock == KG_INVALID_SOCK) {
                 kg_sleep_ms(5000);
                 continue;
             }
@@ -218,13 +218,13 @@ void kg_net_loop(void)
             if (err != WSAETIMEDOUT && err != WSAEWOULDBLOCK) {
                 kg_logf(KG_LOG_WARN, "连接断开 (WSA %d)，3 秒后重连", err);
                 closesocket((SOCKET)g_agent.sock);
-                g_agent.sock = INVALID_SOCKET;
+                g_agent.sock = KG_INVALID_SOCK;
                 kg_sleep_ms(3000);
             }
         }
     }
-    if (g_agent.sock != (kg_sock)INVALID_SOCKET) {
+    if (g_agent.sock != KG_INVALID_SOCK) {
         closesocket((SOCKET)g_agent.sock);
-        g_agent.sock = INVALID_SOCKET;
+        g_agent.sock = KG_INVALID_SOCK;
     }
 }

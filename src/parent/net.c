@@ -28,7 +28,7 @@ kg_sock kg_parent_connect_server(void)
     if (wsa_ensure() != 0) return -1;
 
     kg_sock s = (kg_sock)socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (s == (kg_sock)INVALID_SOCKET) return (kg_sock)INVALID_SOCKET;
+    if (s == KG_INVALID_SOCK) return KG_INVALID_SOCK;
 
     BOOL ka = TRUE;
     setsockopt((SOCKET)s, SOL_SOCKET, SO_KEEPALIVE, (const char *)&ka, sizeof(ka));
@@ -39,14 +39,14 @@ kg_sock kg_parent_connect_server(void)
     a.sin_port = htons((unsigned short)g_parent.server_port);
     if (inet_pton(AF_INET, g_parent.server_host, &a.sin_addr) != 1) {
         closesocket(s);
-        return INVALID_SOCKET;
+        return KG_INVALID_SOCK;
     }
     DWORD tv = 5000;
     setsockopt((SOCKET)s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&tv, sizeof(tv));
 
     if (connect((SOCKET)s, (struct sockaddr *)&a, sizeof(a)) == SOCKET_ERROR) {
         closesocket((SOCKET)s);
-        return (kg_sock)INVALID_SOCKET;
+        return KG_INVALID_SOCK;
     }
     g_parent.server = s;
     return s;
@@ -56,7 +56,7 @@ kg_sock kg_parent_connect_server(void)
  * 包装成 KG_CMD_CHILD，原命令码放进 "op"，由服务器解包后转发。 */
 int kg_parent_send_to_device(const char *dev, kg_json *cmd)
 {
-    if (!cmd || g_parent.server == (kg_sock)INVALID_SOCKET) return -1;
+    if (!cmd || g_parent.server == KG_INVALID_SOCK) return -1;
     int orig = kg_json_int(cmd, "cmd", 0);
     kg_json_set(cmd, "op",   kg_json_new_num(orig));
     kg_json_set(cmd, "cmd",  kg_json_new_num(KG_CMD_CHILD));
@@ -152,9 +152,9 @@ void kg_parent_net_loop(void)
     int len = 0;
 
     while (g_parent.stop_event && WaitForSingleObject(g_parent.stop_event, 0) == WAIT_TIMEOUT) {
-        if (g_parent.server == (kg_sock)INVALID_SOCKET) {
+        if (g_parent.server == KG_INVALID_SOCK) {
             kg_sock s = kg_parent_connect_server();
-            if (s == (kg_sock)INVALID_SOCKET) { kg_sleep_ms(5000); continue; }
+            if (s == KG_INVALID_SOCK) { kg_sleep_ms(5000); continue; }
             /* 注册为家长端 */
             kg_json *hello = kg_msg(KG_CMD_HELLO);
             kg_json_set(hello, "role", kg_json_new_str("parent"));
@@ -184,27 +184,27 @@ void kg_parent_net_loop(void)
             int err = WSAGetLastError();
             if (err != WSAETIMEDOUT && err != WSAEWOULDBLOCK) {
                 closesocket((SOCKET)g_parent.server);
-                g_parent.server = INVALID_SOCKET;
+                g_parent.server = KG_INVALID_SOCK;
                 device_mark_offline();
                 kg_sleep_ms(3000);
             }
         }
     }
-    if (g_parent.server != (kg_sock)INVALID_SOCKET) {
+    if (g_parent.server != KG_INVALID_SOCK) {
         closesocket((SOCKET)g_parent.server);
-        g_parent.server = INVALID_SOCKET;
+        g_parent.server = KG_INVALID_SOCK;
     }
 }
 
 /* ---------------- 本地监听 ---------------- */
 
-static kg_sock g_acc = (kg_sock)INVALID_SOCKET;
+static kg_sock g_acc = KG_INVALID_SOCK;
 
 int kg_parent_start_listener(int port)
 {
     if (wsa_ensure() != 0) return -1;
     g_acc = (kg_sock)socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (g_acc == (kg_sock)INVALID_SOCKET) return -1;
+    if (g_acc == KG_INVALID_SOCK) return -1;
 
     BOOL reu = TRUE;
     setsockopt((SOCKET)g_acc, SOL_SOCKET, SO_REUSEADDR, (const char *)&reu, sizeof(reu));
@@ -217,12 +217,12 @@ int kg_parent_start_listener(int port)
 
     if (bind((SOCKET)g_acc, (struct sockaddr *)&a, sizeof(a)) == SOCKET_ERROR) {
         closesocket((SOCKET)g_acc);
-        g_acc = (kg_sock)INVALID_SOCKET;
+        g_acc = KG_INVALID_SOCK;
         return -1;
     }
     if (listen((SOCKET)g_acc, 16) == SOCKET_ERROR) {
         closesocket((SOCKET)g_acc);
-        g_acc = (kg_sock)INVALID_SOCKET;
+        g_acc = KG_INVALID_SOCK;
         return -1;
     }
     DWORD tv = 500;
@@ -233,10 +233,10 @@ int kg_parent_start_listener(int port)
 
 void kg_parent_stop_listener(void)
 {
-    if (g_acc != INVALID_SOCKET) {
+    if (g_acc != KG_INVALID_SOCK) {
         closesocket((SOCKET)g_acc);
-        g_acc = (kg_sock)INVALID_SOCKET;
-        g_parent.listener = (kg_sock)INVALID_SOCKET;
+        g_acc = KG_INVALID_SOCK;
+        g_parent.listener = KG_INVALID_SOCK;
     }
 }
 
@@ -252,7 +252,7 @@ int kg_parent_push_rules(const char *dev)
 
 void kg_parent_refresh_devices(void)
 {
-    if (g_parent.server == (kg_sock)INVALID_SOCKET) return;
+    if (g_parent.server == KG_INVALID_SOCK) return;
     kg_json *req = kg_msg(KG_CMD_CHILD);
     kg_json_set(req, "target", kg_json_new_str("*"));
     kg_json_set(req, "op", kg_json_new_str("list"));

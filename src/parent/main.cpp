@@ -185,16 +185,37 @@ static void measure_text(HDC hdc, const char *s, int size, int *w, int *h)
     *h = (int)sz.cy;
 }
 
+/*
+ * 在矩形 r 内绘制居中文本。
+ * 对齐与裁剪直接交给 GDI+ 的 StringFormat：
+ * 早期版本用 Win32 测量宽度再手算 x，但测量字体与绘制字体不一致，
+ * 结果文字位置偏左压到侧栏圆点、或超出按钮宽度溢出到别的控件上。
+ */
 static void draw_text_mid(HDC hdc, const char *s, const RECT *r, COLORREF color,
                           int size, int weight, const char *face, UINT align)
 {
-    int w = 0, h = 0;
-    measure_text(hdc, s, size, &w, &h);
-    int x = r->left;
-    int y = r->top + ((r->bottom - r->top) - h) / 2;
-    if (align & DT_CENTER) x = r->left + ((r->right - r->left) - w) / 2;
-    if (align & DT_RIGHT)  x = r->right - w;
-    text_out(hdc, s, x, y, w + 8, h + 4, color, size, weight, face);
+    (void)hdc; (void)weight; (void)face;
+    if (!g_gfx || !s || !r) return;
+    wchar_t wide[1024];
+    if (!to_wide(s, wide, 1024)) return;
+
+    Gdiplus::FontFamily yahei(L"Microsoft YaHei");
+    const Gdiplus::FontFamily *ff = (yahei.GetLastStatus() == Gdiplus::Ok)
+                                    ? &yahei : Gdiplus::FontFamily::GenericSansSerif();
+    Gdiplus::Font font(ff, (Gdiplus::REAL)size, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+    Gdiplus::SolidBrush br{ rgb(color) };
+
+    Gdiplus::RectF rf((Gdiplus::REAL)r->left, (Gdiplus::REAL)r->top,
+                      (Gdiplus::REAL)(r->right - r->left), (Gdiplus::REAL)(r->bottom - r->top));
+    Gdiplus::StringFormat sf;
+    sf.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+    sf.SetAlignment((align & DT_CENTER) ? Gdiplus::StringAlignmentCenter
+                    : (align & DT_RIGHT) ? Gdiplus::StringAlignmentFar
+                    : Gdiplus::StringAlignmentNear);
+    sf.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+    sf.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+    g_gfx->SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
+    g_gfx->DrawString(wide, -1, &font, rf, &sf, &br);
 }
 
 /* ---------------- 布局 ---------------- */
@@ -239,7 +260,8 @@ static void paint_side(HDC hdc, RECT rc)
             fill_round(hdc, &dot, 3, CLR_ACCENT);
         }
         COLORREF c = (i == g_page) ? RGB(255, 255, 255) : RGB(160, 170, 190);
-        draw_text_mid(hdc, g_pages[i], &r, c, 14, 400, NULL, 0);
+        RECT tr = { r.left + 36, r.top, r.right - 12, r.bottom };
+        draw_text_mid(hdc, g_pages[i], &tr, c, 14, 400, NULL, 0);
     }
 
     /* 底部状态 */
@@ -315,48 +337,50 @@ static void paint_lockpage(HDC hdc, RECT rc)
     RECT head = { rc.left + 28, 24, rc.right - 28, 66 };
     draw_text_mid(hdc, "锁定管控", &head, CLR_TEXT, 24, 500, NULL, 0);
 
-    RECT c1 = { rc.left + 28, 92, rc.right - 28, 232 };
+    RECT c1 = { rc.left + 28, 92, rc.right - 28, 326 };
     fill_round(hdc, &c1, 12, CLR_CARD);
     stroke_round(hdc, &c1, 12, CLR_BORDER, 1);
-    RECT l1 = { c1.left + 22, c1.top + 16, c1.left + 300, c1.top + 40 };
+
+    /* 左列：标签在上、输入框在下（label 与 Edit 绝不重叠） */
+    RECT l1 = { c1.left + 22, c1.top + 12, c1.left + 440, c1.top + 34 };
     draw_text_mid(hdc, "锁定窗口标题", &l1, CLR_TEXT, 14, 500, NULL, 0);
-    RECT hint = { c1.left + 22, c1.top + 40, c1.left + 420, c1.top + 60 };
-    draw_text_mid(hdc, "孩子屏幕上显示的标题，家长可随时改", &hint, CLR_TEXT_SUB, 12, 400, NULL, 0);
+    RECT h1 = { c1.left + 180, c1.top + 14, c1.left + 460, c1.top + 34 };
+    draw_text_mid(hdc, "孩子屏幕上显示的标题", &h1, CLR_TEXT_SUB, 12, 400, NULL, 0);
 
-    RECT l2 = { c1.left + 22, c1.top + 76, c1.left + 300, c1.top + 98 };
+    RECT l2 = { c1.left + 22, c1.top + 88, c1.left + 440, c1.top + 110 };
     draw_text_mid(hdc, "补充说明", &l2, CLR_TEXT, 14, 500, NULL, 0);
-    RECT hint2 = { c1.left + 22, c1.top + 98, c1.left + 420, c1.top + 118 };
-    draw_text_mid(hdc, "显示在标题下方的一句话", &hint2, CLR_TEXT_SUB, 12, 400, NULL, 0);
+    RECT h2 = { c1.left + 180, c1.top + 90, c1.left + 460, c1.top + 110 };
+    draw_text_mid(hdc, "显示在标题下方的一句话", &h2, CLR_TEXT_SUB, 12, 400, NULL, 0);
 
-    /* 开关 */
-    RECT sw = { c1.right - 130, c1.top + 22, c1.right - 30, c1.top + 50 };
+    /* 右列：开关（标签在左，滑块在右） */
+    RECT sw  = { c1.right - 120, c1.top + 26, c1.right - 30, c1.top + 54 };
     fill_round(hdc, &sw, 14, g_switch_minimize ? CLR_ACCENT : RGB(214, 219, 228));
-    RECT knob = { sw.right - 24, sw.top + 4, sw.right - 6, sw.bottom - 4 };
+    RECT knob = { sw.right - 22, sw.top + 4, sw.right - 4, sw.bottom - 4 };
     fill_round(hdc, &knob, 9, RGB(255, 255, 255));
-    RECT swl = { c1.right - 340, sw.top, sw.left - 10, sw.bottom };
-    draw_text_mid(hdc, "锁定时最小化其他窗口", &swl, CLR_TEXT, 13, 400, NULL, DT_RIGHT);
+    RECT swl = { sw.left - 200, sw.top, sw.left - 10, sw.bottom };
+    draw_text_mid(hdc, "最小化其他窗口", &swl, CLR_TEXT, 13, 400, NULL, DT_RIGHT);
 
-    RECT sw2 = { c1.right - 130, c1.top + 96, c1.right - 30, c1.top + 124 };
+    RECT sw2 = { c1.right - 120, c1.top + 104, c1.right - 30, c1.top + 132 };
     fill_round(hdc, &sw2, 14, g_switch_inject ? CLR_ACCENT : RGB(214, 219, 228));
-    RECT knob2 = { sw2.right - 24, sw2.top + 4, sw2.right - 6, sw2.bottom - 4 };
+    RECT knob2 = { sw2.right - 22, sw2.top + 4, sw2.right - 4, sw2.bottom - 4 };
     fill_round(hdc, &knob2, 9, RGB(255, 255, 255));
-    RECT swl2 = { c1.right - 340, sw2.top, sw2.left - 10, sw2.bottom };
-    draw_text_mid(hdc, "DLL 注入增强（防止窗口被拉回）", &swl2, CLR_TEXT, 13, 400, NULL, DT_RIGHT);
+    RECT swl2 = { sw2.left - 200, sw2.top, sw2.left - 10, sw2.bottom };
+    draw_text_mid(hdc, "DLL 注入增强", &swl2, CLR_TEXT, 13, 400, NULL, DT_RIGHT);
 
-    /* 按钮 */
-    RECT b1 = { rc.left + 28, 252, rc.left + 168, 296 };
+    /* 按钮（文字精简到按钮宽度内） */
+    RECT b1 = { rc.left + 28, 344, rc.left + 168, 388 };
     fill_round(hdc, &b1, 10, CLR_ACCENT);
     draw_text_mid(hdc, "立即锁定", &b1, RGB(255, 255, 255), 14, 500, NULL, DT_CENTER);
 
-    RECT b2 = { rc.left + 182, 252, rc.left + 302, 296 };
+    RECT b2 = { rc.left + 182, 344, rc.left + 302, 388 };
     fill_round(hdc, &b2, 10, CLR_ACCENT_D);
     draw_text_mid(hdc, "立即解锁", &b2, RGB(255, 255, 255), 14, 500, NULL, DT_CENTER);
 
-    RECT b3 = { rc.left + 316, 252, rc.left + 470, 296 };
+    RECT b3 = { rc.left + 316, 344, rc.left + 456, 388 };
     fill_round(hdc, &b3, 10, CLR_OK);
-    draw_text_mid(hdc, "下发全部规则", &b3, RGB(255, 255, 255), 14, 500, NULL, DT_CENTER);
+    draw_text_mid(hdc, "下发规则", &b3, RGB(255, 255, 255), 14, 500, NULL, DT_CENTER);
 
-    RECT b4 = { rc.left + 484, 252, rc.left + 620, 296 };
+    RECT b4 = { rc.left + 470, 344, rc.left + 610, 388 };
     fill_round(hdc, &b4, 10, RGB(240, 243, 248));
     stroke_round(hdc, &b4, 10, CLR_BORDER, 1);
     draw_text_mid(hdc, "置顶提示窗", &b4, CLR_TEXT, 14, 500, NULL, DT_CENTER);
@@ -533,13 +557,13 @@ int kg_ui_hit_test(HWND hwnd, int mx, int my, int *out_action, int *out_index)
             y += 104;
         }
     } else if (g_page == 1) {
-        RECT c1 = { rc.left + 28, 92, rc.right - 28, 232 };
-        RECT sw  = { c1.right - 130, c1.top + 22, c1.right - 30, c1.top + 50 };
-        RECT sw2 = { c1.right - 130, c1.top + 96, c1.right - 30, c1.top + 124 };
-        RECT b1 = { rc.left + 28, 252, rc.left + 168, 296 };
-        RECT b2 = { rc.left + 182, 252, rc.left + 302, 296 };
-        RECT b3 = { rc.left + 316, 252, rc.left + 470, 296 };
-        RECT b4 = { rc.left + 484, 252, rc.left + 620, 296 };
+        RECT c1 = { rc.left + 28, 92, rc.right - 28, 326 };
+        RECT sw  = { c1.right - 120, c1.top + 26, c1.right - 30, c1.top + 54 };
+        RECT sw2 = { c1.right - 120, c1.top + 104, c1.right - 30, c1.top + 132 };
+        RECT b1 = { rc.left + 28, 344, rc.left + 168, 388 };
+        RECT b2 = { rc.left + 182, 344, rc.left + 302, 388 };
+        RECT b3 = { rc.left + 316, 344, rc.left + 456, 388 };
+        RECT b4 = { rc.left + 470, 344, rc.left + 610, 388 };
         if (hit(&sw, mx, my))  { *out_action = KG_ACT_TOGGLE_SCHEDULE; *out_index = 0; return 1; }
         if (hit(&sw2, mx, my)) { *out_action = KG_ACT_TOGGLE_SCHEDULE; *out_index = 1; return 1; }
         if (hit(&b1, mx, my))  { *out_action = KG_ACT_LOCK;   return 1; }
@@ -578,8 +602,8 @@ static void layout_edits(HWND hwnd)
 
     if (g_page == 1) {
         RECT c1 = { rc.left + 28, 92, rc.right - 28, 232 };
-        MoveWindow(g_edit_title, c1.left + 22, c1.top + 44, 420, 30, TRUE);
-        MoveWindow(g_edit_note,  c1.left + 22, c1.top + 116, 420, 30, TRUE);
+        MoveWindow(g_edit_title, c1.left + 22, c1.top + 38, 430, 28, TRUE);
+        MoveWindow(g_edit_note,  c1.left + 22, c1.top + 114, 430, 28, TRUE);
     } else if (g_page == 2) {
         RECT c1 = { rc.left + 28, 92, rc.right - 28, rc.bottom - 40 };
         MoveWindow(g_edit_kill, c1.left + 22, c1.bottom - 52, 420, 30, TRUE);
@@ -838,7 +862,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     default:
-        return DefWindowProcA(hwnd, msg, wp, lp);
+        return DefWindowProcW(hwnd, msg, wp, lp);
     }
 }
 

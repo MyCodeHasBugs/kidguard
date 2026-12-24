@@ -50,15 +50,16 @@
 
 ### 3.2 家长端 → 服务器 → 孩子端
 
-家长端把真实命令包进 `cmd=32`（KG_CMD_CHILD）：
+家长端直接发送目标命令，并在消息里附加 `"target"` 字段：
 
 ```json
-{"cmd":32,"op":16,"role":"parent","target":"PC-1A2B3C4D","rules":{...}}
+{"cmd":16,"t":1735000000,"target":"PC-1A2B3C4D"}
 ```
 
-- `op` = 真实命令码
 - `target` = 目标设备 ID，`*` 表示广播
-- 服务器解包：还原 `cmd=op`，剥掉 `op`/`role`/`target` 三个包装字段，其余原样转发
+- **服务器原样转发 payload，不做任何字段修改或解包**
+  —— 避免手写 JSON 字段切分在遇到嵌套对象（如 `rules`）时切错
+- 设备列表请求：家长端发 `{"cmd":33,"type":"list"}`，服务器回 `{"cmd":33,"type":"list","devices":[...]}`
 
 ### 3.3 孩子端 → 服务器 → 家长端
 
@@ -165,15 +166,16 @@
 
 | 方式 | 说明 |
 |---|---|
-| **Windows 服务**（首选） | `sc create` 注册为 `LocalSystem`，`start= auto` 开机自启；`sc failure` 配置崩溃后 5s/10s/30s 三级重启 |
-| 计划任务（备用） | 服务创建失败时退回 `schtasks /Create /RU SYSTEM /SC ONLOGON` |
+| **计划任务（主）** | `KidGuardAgent`：ONLOGON，SYSTEM 权限（`/RU SYSTEM /RL HIGHEST`） |
+| **计划任务（兜底）** | `KidGuardAgent-Tick`：每 10 分钟触发一次，防进程全部消失后无人拉起 |
+| **双进程看门狗** | `launcher` 看护 `worker`，`worker` 反向看护 `launcher`，对称互保 |
 
-安装流程：`kg-agent.exe --install` → 弹一次 UAC → 提权后完成注册 → 立即启动。
+目录 ACL：安装时执行 `icacls "<dir>" /grant Users:(OI)(CI)M /T`，确保配置目录对 Users 可写。
 
 **不使用 UAC 绕过漏洞**。理由：
-- 那类方法（fodhelper / eventvwr / computerdefaults 等）会被 Defender 直接判定为恶意并隔离
+- 那类方法会被 Defender 直接判定为恶意并隔离
 - 微软从 Windows 10 1903 起陆续封杀，无法覆盖 Win10~11 全部版本
-- 一次提权 + SYSTEM 服务的最终效果完全相同，但跨版本稳定、无杀软误报
+- 一次提权 + SYSTEM 计划任务 + 进程互保的最终效果相同，且跨版本稳定
 
 ## 九、文件布局
 

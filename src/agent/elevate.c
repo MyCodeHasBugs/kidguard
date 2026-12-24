@@ -107,6 +107,15 @@ int kg_install_service(void)
     return 0;
 }
 
+/*
+ * 静默卸载孩子端。
+ *
+ * 关键细节：
+ *  1. 杀残留 kg-agent.exe 进程时必须跳过「自己」，否则先把自己杀了，
+ *     后面的删文件逻辑永远执行不到。
+ *  2. 正在运行的 exe 自身无法删除（文件被系统锁定）→ 写一个延迟自删的批处理，
+ *     用系统的 ComSpec（命令解释器）以隐藏窗口方式脱离自己执行，随后自己退出。
+ */
 int kg_uninstall_service(void)
 {
     /* 删计划任务（主任务 + 兜底任务） */
@@ -119,30 +128,73 @@ int kg_uninstall_service(void)
     run_quiet(line);
     kg_sleep_ms(400);
 
-    /* 停掉正在跑的实例 */
+    /* 停掉其它残留实例（跳过自己！） */
+    DWORD self_pid = GetCurrentProcessId();
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap != INVALID_HANDLE_VALUE) {
         PROCESSENTRY32W pe;
         pe.dwSize = sizeof(pe);
         if (Process32FirstW(snap, &pe)) {
             do {
-                if (_wcsicmp(pe.szExeFile, L"kg-agent.exe") == 0)
-                    TerminateProcess(OpenProcess(PROCESS_TERMINATE, FALSE, pe.th32ProcessID), 0);
+                if (pe.th32ProcessID == self_pid) continue;
+                if (_wcsicmp(pe.szExeFile, L"kg-agent.exe") == 0) {
+                    HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE, pe.th32ProcessID);
+                    if (h) { TerminateProcess(h, 0); CloseHandle(h); }
+                }
             } while (Process32NextW(snap, &pe));
         }
         CloseHandle(snap);
     }
 
-    /* 清文件 */
+    /* 先删配置/日志/注入库等非锁定文件 */
     char dir[KG_PATH_MAX], f[KG_PATH_MAX];
     kg_appdata_dir(dir, sizeof(dir));
-    kg_path_join(f, sizeof(f), dir, "kg-agent.exe");   DeleteFileA(f);
     kg_path_join(f, sizeof(f), dir, "rules.json");     DeleteFileA(f);
     kg_path_join(f, sizeof(f), dir, "agent.log");      DeleteFileA(f);
     kg_path_join(f, sizeof(f), dir, "hookdll.dll");    DeleteFileA(f);
-    RemoveDirectoryA(dir);
 
-    kg_logf(KG_LOG_INFO, "孩子端已静默卸载");
+    /* 自删除脚本：等本进程退出后删 exe、清目录，最后删脚本自身 */
+    char tmpdir[KG_PATH_MAX], bat[KG_PATH_MAX], exe[KG_PATH_MAX];
+    GetTempPathA(KG_PATH_MAX, tmpdir);
+    kg_path_join(bat, sizeof(bat), tmpdir, "kg_cleanup.bat");
+    kg_path_join(exe, sizeof(exe), dir, "kg-agent.exe");
+
+    char body[KG_PATH_MAX * 3 + 512];
+    snprintf(body, sizeof(body),
+             "@echo off\r\n"
+             "ping 127.0.0.1 -n 3 >nul\r\n"
+             "del /f /q \"%s\" >nul 2>&1\r\n"
+             "rmdir /s /q \"%s\" >nul 2>&1\r\n"
+             "del \"%%~f0\"\r\n",
+             exe, dir);
+    kg_write_file(bat, body, strlen(body));
+
+    /* 脱离本进程、隐藏窗口执行清理脚本（命令解释器路径取自系统 ComSpec） */
+    char comspec[KG_PATH_MAX], cmdline[KG_PATH_MAX * 2 + 64];
+    if (!GetEnvironmentVariableA("ComSpec", comspec, sizeof(comspec))) {
+        kg_logf(KG_LOG_ERR, "读取 ComSpec 失败，无法执行自删脚本");
+    } else {
+        snprintf(cmdline, sizeof(cmdline), "\"%s\" /c \"%s\"", comspec, bat);
+        STARTUPINFOA si;
+        PROCESS_INFORMATION pi;
+        memset(&si, 0, sizeof(si));
+        memset(&pi, 0, sizeof(pi));
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESHOWWINDOW;
+        si.wShowWindow = SW_HIDE;
+        if (!CreateProcessA(NULL, cmdline, NULL, NULL, FALSE,
+                            CREATE_NO_WINDOW | DETACHED_PROCESS,
+                            NULL, NULL, &si, &pi)) {
+            kg_logf(KG_LOG_ERR, "启动自删脚本失败 err=%lu", GetLastError());
+        } else {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        }
+    }
+
+    kg_logf(KG_LOG_INFO, "孩子端自删脚本已启动，进程即将退出");
+    InterlockedExchange(&g_agent.running, 0);
+    ExitProcess(0);
     return 0;
 }
 

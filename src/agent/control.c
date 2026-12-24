@@ -2,6 +2,7 @@
  * control.c  —  管控执行：锁定/解锁、程序黑名单、时段
  */
 #include "kg_agent.h"
+#include "session.h"
 #include <tlhelp32.h>
 
 kg_agent_state g_agent;
@@ -114,7 +115,7 @@ void kg_control_tick(void)
         int minute = st.wHour * 60 + st.wMinute;
         int should = kg_in_schedule(&g_agent.rules, minute);
         if (should && !g_agent.locked)
-            kg_control_set_locked(1);
+            kg_session_set_locked(1);
         else if (!should && g_agent.locked &&
                  !InterlockedCompareExchange(&g_agent.unlock_requested, 0, 0))
             /* 时段结束不自动解锁 —— 锁由家长显式解除，避免孩子钻空子 */

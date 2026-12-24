@@ -42,6 +42,9 @@ jobs:
           Copy-Item "build/out/kg-parent.exe" $stage
           Copy-Item "build/out/hookdll.dll"   $stage
           Copy-Item "build/out/kg-server.exe" $stage -ErrorAction SilentlyContinue
+          Copy-Item "build/out/kg-install.exe" $stage
+          Copy-Item "prep-installer.bat"      $stage
+          Copy-Item "docs/家长预置.md"        $stage -ErrorAction SilentlyContinue
           Copy-Item "README.md"              $stage -ErrorAction SilentlyContinue
           Compress-Archive -Path "$stage/*" -DestinationPath "kidguard-$ver-x64.zip" -Force
           Get-FileHash "kidguard-$ver-x64.zip" -Algorithm SHA256 |

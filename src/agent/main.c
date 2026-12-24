@@ -1,16 +1,18 @@
 /*
  * main.c  —  孩子端入口
  *
- * 用法：
- *   kg-agent.exe              首次运行：需要提权则提权后以计划任务方式常驻
- *   kg-agent.exe --install    安装（提权一次 + 建 SYSTEM 计划任务）
- *   kg-agent.exe --service    launcher 模式：由计划任务拉起，看护 worker
- *   kg-agent.exe --worker N   worker 模式（内部使用，N = launcher 的 PID）
- *   kg-agent.exe --uninstall  静默卸载
- *   kg-agent.exe --console    前台调试模式（不隐藏窗口、不提权）
- *   kg-agent.exe --inject <pid|exe>   手动触发 DLL 注入（调试用）
+ * 运行形态（Session 0 隔离下的双层架构）：
+ *   --install          安装（需管理员，一次 UAC + SYSTEM 计划任务）
+ *   --install-from-file SYSTEM 安装任务内部调用，从清单文件读取来源目录
+ *   --service          launcher：由计划任务拉起，看护 worker
+ *   --worker <pid>     worker：SYSTEM 后台，连服务器 / 黑名单 / 静默卸载 / 拉起 UI 子进程
+ *   --ui               UI 子进程：运行在孩子登录会话，普通权限，负责锁定窗口/钩子/注入
+ *   --console          前台调试：单进程直接跑本地 UI（不拆子进程）
+ *   --uninstall        静默卸载
+ *   --inject <pid|exe> 手动触发 DLL 注入
  */
 #include "kg_agent.h"
+#include "session.h"
 #include <tlhelp32.h>
 #include <shellapi.h>     /* ShellExecuteExW：安装后拉起 launcher */
 
@@ -18,13 +20,25 @@
 #define KG_MUTEX_WORKER   "KidGuardWorker"
 
 static DWORD g_launcher_pid = 0;
+static int   g_direct_ui = 0;          /* --console：本进程直接有交互桌面 */
 
-/*
- * 自己解析命令行，不依赖 shell32 的 CommandLineToArgvA ——
- * 那个符号在 UNICODE 宏下会被 shellapi.h 重定向，跨 SDK 版本行为不稳。
- * 顺带把引号处理握在自己手里。
- * 返回参数个数（不含 argv[0]），argv[0] 存的是整行命令行。
- */
+static void parse_args(int argc, char **argv, const char **mode)
+{
+    *mode = "run";
+    for (int i = 1; i < argc; i++) {
+        if (kg_streq_ci(argv[i], "--service"))      *mode = "service";
+        else if (kg_streq_ci(argv[i], "--worker"))  { *mode = "worker";
+            if (i + 1 < argc) g_launcher_pid = (DWORD)strtoul(argv[++i], NULL, 10); }
+        else if (kg_streq_ci(argv[i], "--ui"))          *mode = "ui";
+        else if (kg_streq_ci(argv[i], "--install"))     *mode = "install";
+        else if (kg_streq_ci(argv[i], "--install-from-file")) *mode = "install-from-file";
+        else if (kg_streq_ci(argv[i], "--uninstall"))   *mode = "uninstall";
+        else if (kg_streq_ci(argv[i], "--console"))     { *mode = "console"; g_direct_ui = 1; }
+        else if (kg_streq_ci(argv[i], "--inject"))      *mode = "inject";
+    }
+}
+
+/* 自己解析命令行，不依赖 shell32 的 CommandLineToArgvA（UNICODE 下会被重定向） */
 static int split_cmdline(char **argv, int max)
 {
     char *cmd = GetCommandLineA();
@@ -50,26 +64,12 @@ static int split_cmdline(char **argv, int max)
     return argc;
 }
 
-static void parse_args(int argc, char **argv, const char **mode)
-{
-    *mode = "run";
-    for (int i = 1; i < argc; i++) {
-        if (kg_streq_ci(argv[i], "--service"))      *mode = "service";
-        else if (kg_streq_ci(argv[i], "--worker"))  { *mode = "worker";
-            if (i + 1 < argc) g_launcher_pid = (DWORD)strtoul(argv[++i], NULL, 10); }
-        else if (kg_streq_ci(argv[i], "--install"))   *mode = "install";
-        else if (kg_streq_ci(argv[i], "--uninstall")) *mode = "uninstall";
-        else if (kg_streq_ci(argv[i], "--console"))   *mode = "console";
-        else if (kg_streq_ci(argv[i], "--inject"))    *mode = "inject";
-    }
-}
-
 /* 生成稳定的设备 ID：机器名 + 系统卷序列号 */
 static void make_device_id(char *out, size_t outsz)
 {
     char sys[64] = "";
     DWORD serial = 0;
-    if (GetVolumeInformationA("C:\\", NULL, 0, &serial, NULL, NULL, NULL, 0))
+    if (GetVolumeInformationA("C://", NULL, 0, &serial, NULL, NULL, NULL, 0))
         snprintf(sys, sizeof(sys), "%08lX", (unsigned long)serial);
 
     char host[128] = "";
@@ -88,17 +88,14 @@ static void make_device_id(char *out, size_t outsz)
 static DWORD WINAPI control_thread(LPVOID p)
 {
     (void)p;
-    DWORD last_rule_reload = 0;
 
     while (InterlockedCompareExchange(&g_agent.running, 0, 0)) {
         kg_control_tick();
 
-        /*
-         * 注意：不再定期用 rules.json 覆盖内存。
-         * 规则在启动时读一次，之后由服务器下发的指令实时维护；
-         * 若用文件定期覆盖内存，一旦文件不可写（普通权限）就会把刚下发的黑名单重置掉。
-         */
-        /* worker 模式：确认 launcher 还活着 */
+        /* 看护孩子会话里的 UI 子进程（Session 0 隔离下窗口必须画在交互会话） */
+        if (!g_direct_ui) kg_session_tick();
+
+        /* worker 模式：确认 launcher 还活着；不在了就反向拉起新的 */
         if (g_launcher_pid) {
             static DWORD last_check = 0;
             DWORD now = GetTickCount();
@@ -121,9 +118,18 @@ static void hide_console(void)
 /* 主工作循环：控制线程 + 网络循环 */
 void kg_run_agent_loop(void)
 {
+    if (!g_direct_ui) {
+        if (kg_session_init() != 0)
+            kg_logf(KG_LOG_WARN, "UI 子进程启动失败（无用户登录会话？），桌面管控暂不可用");
+        else
+            kg_session_set_title(g_agent.rules.lock_title, g_agent.rules.lock_note);
+    }
+
     HANDLE th = CreateThread(NULL, 0, control_thread, NULL, 0, NULL);
     if (th) CloseHandle(th);
     kg_net_loop();
+
+    if (!g_direct_ui) kg_session_shutdown();
 }
 
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
@@ -157,6 +163,12 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
     kg_rules_load(&g_agent.rules);
     kg_lock_init();
 
+    /* ---- UI 子进程：由 SYSTEM 后台在孩子会话中拉起 ---- */
+    if (kg_streq_ci(mode, "ui")) {
+        kg_ui_pipe_loop();
+        goto exit_clean;
+    }
+
     if (kg_streq_ci(mode, "uninstall")) {
         if (!kg_is_admin()) {
             int r = kg_ensure_elevated("--uninstall");
@@ -166,13 +178,13 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
         goto exit_clean;
     }
 
-    if (kg_streq_ci(mode, "install")) {
+    if (kg_streq_ci(mode, "install") || kg_streq_ci(mode, "install-from-file")) {
         if (!kg_is_admin()) {
-            int r = kg_ensure_elevated("--install");
+            int r = kg_ensure_elevated(mode);
             if (r == 1) goto exit_clean;
         }
-        int rc = kg_install_service();
-        if (rc == 0) {
+        int rc = kg_install_service(mode);
+        if (rc == 0 && kg_streq_ci(mode, "install")) {
             /* 安装完立即拉起 launcher */
             char self[KG_PATH_MAX];
             GetModuleFileNameA(NULL, self, sizeof(self));
@@ -188,7 +200,6 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
     }
 
     if (kg_streq_ci(mode, "inject")) {
-        /* --inject <pid|exe> */
         const char *target = (argc > 2) ? argv[2] : NULL;
         if (target) kg_inject_target(target);
         goto exit_clean;
@@ -198,7 +209,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
     {
         const char *mutex_name =
             kg_streq_ci(mode, "worker") ? KG_MUTEX_WORKER : KG_MUTEX_LAUNCHER;
-        if (!kg_streq_ci(mode, "console")) {
+        if (!g_direct_ui) {
             HANDLE m = kg_single_instance(mutex_name);
             if (!m) {
                 kg_logf(KG_LOG_INFO, "已有实例在运行 (%s)，退出", mutex_name);

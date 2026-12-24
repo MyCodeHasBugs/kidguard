@@ -59,6 +59,10 @@ echo [附加] 编译中转服务器 kg-server.exe...
 cl %CFLAGS% /c src\server\server.c /Fo"%OBJ%\server.obj" || exit /b 1
 cl %CFLAGS% /Fe"%OUT%\kg-server.exe" "%OBJ%\server.obj" /link ws2_32.lib || exit /b 1
 
+echo [附加] 编译孩子端静默安装薄壳 kg-install.exe...
+cl %CFLAGS% /c src\installer\kg-install.c /Fo"%OBJ%\install.obj" || exit /b 1
+cl %CFLAGS% /Fe"%OUT%\kg-install.exe" "%OBJ%\install.obj" /link shell32.lib advapi32.lib || exit /b 1
+
 echo.
 echo 编译完成，产物：
 dir /b "%OUT%"

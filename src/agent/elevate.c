@@ -52,7 +52,7 @@ int run_quiet(const char *cmd)
  *   KidGuard-Tick —— 每 10 分钟跑一次，作为「全部进程都没了」的兜底
  *   （单实例互斥体保证重复触发不会起重复进程）
  */
-int kg_install_service(void)
+int kg_install_service(const char *mode)
 {
     if (!kg_is_admin()) {
         kg_logf(KG_LOG_ERR, "安装计划任务需要管理员权限");
@@ -63,16 +63,42 @@ int kg_install_service(void)
     kg_appdata_dir(dir, sizeof(dir));
     kg_ensure_dir(dir);
 
-    /* 复制到 ProgramData，路径固定、便于权限收紧 */
-    char self[KG_PATH_MAX];
+    /* 来源目录：--install-from-file 时读 pending-install.txt（孩子双击薄壳写的路径），
+       否则用自身所在目录。这样 SYSTEM 任务能拿到孩子端目录里的最新二进制。 */
+    char source_dir[KG_PATH_MAX], self[KG_PATH_MAX];
     GetModuleFileNameA(NULL, self, sizeof(self));
+    kg_strlcpy(source_dir, dir, sizeof(source_dir));
+    if (mode && strstr(mode, "from-file")) {
+        char listf[KG_PATH_MAX];
+        kg_path_join(listf, sizeof(listf), dir, "pending-install.txt");
+        char *txt = kg_read_file(listf, NULL);
+        if (txt) {
+            char *p = txt;
+            while (*p == ' ' || *p == '\r' || *p == '\n') p++;
+            char *e = p + strlen(p);
+            while (e > p && (e[-1] == '\r' || e[-1] == '\n' || e[-1] == ' ')) e--;
+            *e = '\0';
+            if (*p) kg_strlcpy(source_dir, p, sizeof(source_dir));
+            free(txt);
+            DeleteFileA(listf);
+        }
+        kg_logf(KG_LOG_INFO, "静默安装清单来源: %s", source_dir);
+    } else {
+        kg_exe_dir(source_dir, sizeof(source_dir));
+    }
+
     kg_path_join(target, sizeof(target), dir, "kg-agent.exe");
-    if (!kg_streq_ci(self, target)) {
-        if (CopyFileA(self, target, FALSE))
+    char src_exe[KG_PATH_MAX], src_dll[KG_PATH_MAX], dst_dll[KG_PATH_MAX];
+    kg_path_join(src_exe, sizeof(src_exe), source_dir, "kg-agent.exe");
+    kg_path_join(src_dll, sizeof(src_dll), source_dir, "hookdll.dll");
+    kg_path_join(dst_dll, sizeof(dst_dll), dir, "hookdll.dll");
+    if (!kg_streq_ci(src_exe, target)) {
+        if (CopyFileA(src_exe, target, FALSE))
             kg_logf(KG_LOG_INFO, "已复制到 %s", target);
         else
             kg_logf(KG_LOG_WARN, "复制到 ProgramData 失败: %lu", GetLastError());
     }
+    if (kg_file_exists(src_dll)) CopyFileA(src_dll, dst_dll, FALSE);
 
     /* 主任务：登录时启动 */
     snprintf(line, sizeof(line),

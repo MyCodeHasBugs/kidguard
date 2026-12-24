@@ -21,6 +21,9 @@
 | `src/parent/` | `kg-parent.exe` | 家长端 GUI。设备管理、规则下发、标题自定义（UI 用 C++ 仅因 GDI+ 无 C 接口，其余全 C） |
 | `src/injector/` | `hookdll.dll` | 可选增强：注入子进程，拦截窗口被拉回 |
 | `src/agent/watchdog.c` | — | 双进程互保：launcher / worker 任一崩溃，另一方自动拉起 |
+| `src/agent/session.c` | — | Session 0 桥接：SYSTEM 后台在孩子会话拉起 UI 子进程，匿名管道下发命令 |
+| `src/installer/` | `kg-install.exe` | 孩子端静默安装薄壳（普通权限，双击即装，无 UAC） |
+| `prep-installer.bat` | — | 家长预置脚本（管理员运行一次，建立 SYSTEM 安装任务） |
 | `src/server/` | `kg-server` | 中转服务器（Linux/Windows 均可编译） |
 | `src/common/` | — | JSON、协议帧、配置、工具函数 |
 

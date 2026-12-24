@@ -54,7 +54,7 @@ int  kg_net_send_json(kg_json *msg);
 void kg_net_report_status(void);
 
 /* ---- elevate.c ---- */
-int  kg_install_service(void);          /* 装 SYSTEM 计划任务（需已提权） */
+int  kg_install_service(const char *mode); /* 装 SYSTEM 计划任务（需已提权） */
 int  kg_uninstall_service(void);        /* 卸载 */
 int  kg_ensure_elevated(const char *args); /* 自提权重启自己 */
 int  kg_self_uninstall_silent(void);    /* 静默卸载孩子端 */

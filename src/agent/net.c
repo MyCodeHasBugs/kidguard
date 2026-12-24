@@ -5,6 +5,7 @@
  * 帧格式见 kg_protocol.h。
  */
 #include "kg_agent.h"
+#include "session.h"
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
@@ -110,11 +111,11 @@ static int handle_message(kg_json *m)
             kg_logf(KG_LOG_INFO, "收到锁定指令，但锁定功能已关闭，忽略");
             break;
         }
-        kg_control_set_locked(1);
+        kg_session_set_locked(1);
         break;
 
     case KG_CMD_UNLOCK:
-        kg_control_set_locked(0);
+        kg_session_set_locked(0);
         break;
 
     case KG_CMD_SET_TITLE: {
@@ -123,7 +124,7 @@ static int handle_message(kg_json *m)
             kg_strlcpy(g_agent.rules.lock_title, t, sizeof(g_agent.rules.lock_title));
             if (kg_rules_save(&g_agent.rules) != 0)
                 kg_logf(KG_LOG_ERR, "rules.json 保存失败（权限不足？），本次仅内存生效");
-            if (g_agent.locked) kg_lock_show(g_agent.rules.lock_title, g_agent.rules.lock_note);
+            kg_session_set_title(g_agent.rules.lock_title, g_agent.rules.lock_note);
         }
         break;
     }

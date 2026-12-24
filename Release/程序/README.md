@@ -145,11 +145,19 @@ kg-agent.exe --uninstall
 `tests/` 下有两个端到端脚本（用真实编译出的二进制）：
 
 ```bash
-python tests/agent_mock_test.py   # 内置正确的模拟服务器，只测 agent 的功能
-python tests/e2e_test.py          # 真实 kg-server.exe + agent + 家长端协议，全链路测试
+python tests/agent_mock_test.py   # 内置模拟服务器，只测 agent 功能（7 项）
+python tests/e2e_test.py          # 真实 kg-server.exe + agent + 家长端协议，全链路（8 项）
+python tests/gui_smoke_test.py    # 启动家长端 GUI 并用 PrintWindow 截多页截图，验证界面
+python tests/uninstall_test.py    # 静默卸载：验证进程退出、自身 exe 自删、目录清理
 ```
 
-覆盖：握手注册、黑名单 taskkill 与清除、锁定窗口出现与默认标题、家长端改标题实时生效、解锁、target 定向路由。
+覆盖：握手注册、黑名单 taskkill 与清除、锁定窗口出现与默认标题、家长端改标题实时生效、解锁、
+target 定向路由、GUI 三页截图、静默卸载自删除。
+
+实测说明：
+- 以上测试均用 CI 编译出的真实二进制在 Windows 上跑通
+- `uninstall_test.py` 会验证进程退出与自删文件；测试环境若禁用 `schtasks.exe`，
+  计划任务删除那一步会跳过（真机正常），删 exe / 清目录由后台脚本完成不受影响
 
 ## 调试
 

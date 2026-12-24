@@ -116,7 +116,8 @@ def main():
         print("缺少编译产物", AGENT, SERVER)
         sys.exit(2)
 
-    srv_proc = subprocess.Popen([SERVER, str(PORT)], stdout=subprocess.PIPE,
+    srv_log = open(os.path.join(os.environ["TEMP"], "kg-e2e-server.log"), "wb")
+    srv_proc = subprocess.Popen([SERVER, str(PORT)], stdout=srv_log,
                                 stderr=subprocess.STDOUT)
     time.sleep(1.0)
     print(f"server pid={srv_proc.pid}", flush=True)
@@ -159,11 +160,11 @@ def main():
         tmpdir = os.path.join(os.environ["TEMP"], "kg-e2e")
         os.makedirs(tmpdir, exist_ok=True)
         fake = os.path.join(tmpdir, "kge2efake.exe")
-        shutil.copyfile(r"C:\Windows\System32\notepad.exe", fake)
+        shutil.copyfile(r"C:\Windows\System32\ping.exe", fake)
 
         send_frame(psock, {"cmd": 19, "target": target, "kills": []})
         time.sleep(0.6)
-        p = subprocess.Popen([fake], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        p = subprocess.Popen([fake, "-t", "127.0.0.1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(1.2)
         check("2a. 未设黑名单时测试程序正常运行", p.poll() is None)
 
@@ -178,7 +179,7 @@ def main():
 
         send_frame(psock, {"cmd": 19, "target": target, "kills": []})
         time.sleep(0.8)
-        p2 = subprocess.Popen([fake], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        p2 = subprocess.Popen([fake, "-t", "127.0.0.1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(2.0)
         check("2c. 清空黑名单后不再误杀", p2.poll() is None)
         if p2.poll() is None:
@@ -227,9 +228,19 @@ def main():
             agent.kill()
         srv_proc.terminate()
         try:
+            srv_log.close()
+        except Exception:
+            pass
+        try:
             srv_proc.wait(timeout=3)
         except Exception:
             srv_proc.kill()
+
+        sl = os.path.join(os.environ["TEMP"], "kg-e2e-server.log")
+        if os.path.exists(sl):
+            with open(sl, "rb") as f:
+                print("\n---- server.log ----")
+                print(f.read().decode("utf-8", errors="replace")[-1500:])
 
         logp = os.path.join(os.environ["ProgramData"], "KidGuard", "agent.log")
         if os.path.exists(logp):

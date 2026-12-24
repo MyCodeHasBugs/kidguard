@@ -125,18 +125,25 @@ static int send_frame(int fd, const char *payload, int len)
     return 0;
 }
 
-/* 从收缓冲里切出一个完整帧；返回 1=有帧, 0=需要更多数据, -1=协议错 */
-static int take_frame(client_t *c, char **out, int *out_len)
+/*
+ * 从收缓冲里切出一个完整帧，拷贝到独立缓冲区 out。
+ * 返回 1=有帧, 0=需要更多数据, -1=协议错。
+ *
+ * 注意：必须先拷贝再 memmove。早期版本先 memmove 再返回指向 buf 内部的指针，
+ * 导致连续到达两帧时第一帧被第二帧的数据覆盖（hello 与 REPORT 连发必触发）。
+ */
+static int take_frame(client_t *c, char *out, int out_cap, int *out_len)
 {
     if (c->len < 4) return 0;
     unsigned int n = ((unsigned int)c->buf[0] << 24) | ((unsigned int)c->buf[1] << 16) |
                      ((unsigned int)c->buf[2] << 8)  | (unsigned int)c->buf[3];
-    if (n > KG_MAX_FRAME) return -1;
+    if (n > KG_MAX_FRAME || (int)n > out_cap) return -1;
     if (c->len < 4 + n) return 0;
-    *out = (char *)c->buf + 4;
-    *out_len = (int)n;
+    memcpy(out, c->buf + 4, n);
+    out[n] = '\0';
     memmove(c->buf, c->buf + 4 + n, c->len - (4 + n));
     c->len -= 4 + n;
+    *out_len = (int)n;
     return 1;
 }
 
@@ -336,10 +343,10 @@ int main(int argc, char **argv)
             memcpy(c->buf + c->len, tmp, (size_t)got);
             c->len += (size_t)got;
 
-            char *payload = NULL;
+            static char framebuf[KG_MAX_FRAME + 1];
             int plen = 0;
             for (;;) {
-                int st = take_frame(c, &payload, &plen);
+                int st = take_frame(c, framebuf, (int)sizeof(framebuf) - 1, &plen);
                 if (st == 0) break;
                 if (st < 0) {
                     printf("[!] 协议错误 fd=%d，断开\n", c->fd);
@@ -348,8 +355,7 @@ int main(int argc, char **argv)
                     c->fd = -1; c->buf = NULL;
                     break;
                 }
-                /* take_frame 返回的指针指向 buf 内部，handle_payload 会就地改写 */
-                handle_payload(c, payload, plen);
+                handle_payload(c, framebuf, plen);
             }
         }
     }

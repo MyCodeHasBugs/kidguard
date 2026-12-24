@@ -129,19 +129,22 @@ static int to_wide(const char *s, wchar_t *out, int outsz)
 static void text_out(HDC hdc, const char *s, int x, int y, int w, int h,
                      COLORREF color, int size, int weight, const char *face)
 {
-    (void)face; (void)weight;
+    (void)face; (void)weight; (void)w; (void)h;
     if (!g_gfx || !s) return;
     wchar_t wide[1024];
     if (!to_wide(s, wide, 1024)) return;
 
-    Gdiplus::FontFamily ff(L"Microsoft YaHei UI");
-    Gdiplus::Font font(&ff, (Gdiplus::REAL)size, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+    /* 用系统通用 SansSerif 字体族：指定具体字体名若不存在会让 Font 失效，
+       DrawString 静默不绘制（圆角卡片照画，文字全空白）。 */
+    const Gdiplus::FontFamily *ff = Gdiplus::FontFamily::GenericSansSerif();
+    Gdiplus::Font font(ff, (Gdiplus::REAL)size, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
     Gdiplus::SolidBrush br{ rgb(color) };
-    Gdiplus::RectF rf((Gdiplus::REAL)x, (Gdiplus::REAL)y, (Gdiplus::REAL)w, (Gdiplus::REAL)h);
+    /* 宽度给足并禁止换行，避免实测宽度偏紧被裁掉 */
+    Gdiplus::RectF rf((Gdiplus::REAL)x, (Gdiplus::REAL)y, 2000.0f, (Gdiplus::REAL)(size + 40));
     Gdiplus::StringFormat sf;
+    sf.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
     sf.SetAlignment(Gdiplus::StringAlignmentNear);
     sf.SetLineAlignment(Gdiplus::StringAlignmentNear);
-    sf.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
     g_gfx->SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
     g_gfx->DrawString(wide, -1, &font, rf, &sf, &br);
 }
@@ -161,7 +164,7 @@ static void measure_text(HDC hdc, const char *s, int size, int *w, int *h)
     HFONT f = CreateFontW(-size, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                            CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
-                           L"Microsoft YaHei UI");
+                           L"Arial");
     if (!f) return;
 
     HDC tmp = CreateCompatibleDC(hdc);
@@ -871,7 +874,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow)
     INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_STANDARD_CLASSES };
     InitCommonControlsEx(&icc);
 
-    WNDCLASSEXA wc;
+    WNDCLASSEXW wc;
     memset(&wc, 0, sizeof(wc));
     wc.cbSize        = sizeof(wc);
     wc.style         = CS_HREDRAW | CS_VREDRAW;
@@ -879,11 +882,13 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow)
     wc.hInstance     = hInst;
     wc.hCursor       = LoadCursorW(NULL, IDC_ARROW);
     wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
-    wc.lpszClassName = "KidGuardParent";
+    wc.lpszClassName = L"KidGuardParent";
     wc.hIcon         = LoadIconW(NULL, IDI_APPLICATION);
-    RegisterClassExA(&wc);
+    RegisterClassExW(&wc);
 
-    HWND hwnd = CreateWindowExA(0, "KidGuardParent", KG_PARENT_TITLE,
+    wchar_t wtitle[256];
+    MultiByteToWideChar(CP_UTF8, 0, KG_PARENT_TITLE, -1, wtitle, 256);
+    HWND hwnd = CreateWindowExW(0, L"KidGuardParent", wtitle,
                                 WS_OVERLAPPEDWINDOW & ~WS_THICKFRAME,
                                 CW_USEDEFAULT, CW_USEDEFAULT, 960, 640,
                                 NULL, NULL, hInst, NULL);

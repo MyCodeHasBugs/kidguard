@@ -32,6 +32,7 @@ u32.GetDC.argtypes = [wintypes.HWND]
 u32.GetDC.restype = wintypes.HDC
 u32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
 u32.PrintWindow.argtypes = [wintypes.HWND, wintypes.HDC, wintypes.UINT]
+u32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 u32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
 
 g32.CreateCompatibleDC.argtypes = [wintypes.HDC]
@@ -138,6 +139,18 @@ def main():
         print(f"窗口标题: {buf.value}")
         w, h, got = capture(hwnd, SHOT)
         print(f"已截图: {SHOT}  ({w}x{h})")
+
+        # 依次切到「锁定管控」「程序黑名单」页截图，验证各页面渲染
+        for page_idx, name in [(1, "lock"), (2, "kill")]:
+            x = 100
+            y = 100 + page_idx * 48 + 19
+            lp = (y << 16) | (x & 0xFFFF)
+            u32.PostMessageW(hwnd, 0x0201, 1, lp)    # WM_LBUTTONDOWN
+            u32.PostMessageW(hwnd, 0x0202, 0, lp)    # WM_LBUTTONUP
+            time.sleep(1.2)
+            out2 = os.path.join(ROOT, "dist", f"parent-gui-{name}.png")
+            capture(hwnd, out2)
+            print("已截图:", out2)
 
         plog = os.path.join(os.environ["ProgramData"], "KidGuard", "parent.log")
         if os.path.exists(plog):

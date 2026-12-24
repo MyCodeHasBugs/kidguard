@@ -136,7 +136,9 @@ static void text_out(HDC hdc, const char *s, int x, int y, int w, int h,
 
     /* 用系统通用 SansSerif 字体族：指定具体字体名若不存在会让 Font 失效，
        DrawString 静默不绘制（圆角卡片照画，文字全空白）。 */
-    const Gdiplus::FontFamily *ff = Gdiplus::FontFamily::GenericSansSerif();
+    Gdiplus::FontFamily yahei(L"Microsoft YaHei");
+    const Gdiplus::FontFamily *ff = (yahei.GetLastStatus() == Gdiplus::Ok)
+                                    ? &yahei : Gdiplus::FontFamily::GenericSansSerif();
     Gdiplus::Font font(ff, (Gdiplus::REAL)size, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
     Gdiplus::SolidBrush br{ rgb(color) };
     /* 宽度给足并禁止换行，避免实测宽度偏紧被裁掉 */
@@ -284,9 +286,13 @@ static void paint_devices(HDC hdc, RECT rc)
         draw_text_mid(hdc, line1, &nr, CLR_TEXT, 15, 500, NULL, 0);
 
         char line2[256];
-        snprintf(line2, sizeof(line2), "ID %s   ·   IP %s   ·   v%s   ·   %s",
-                 d->id, d->ip[0] ? d->ip : "-", d->ver[0] ? d->ver : "-",
-                 d->online ? "在线" : "离线");
+        if (d->ip[0] || d->ver[0]) {
+            snprintf(line2, sizeof(line2), "ID %s   ·   %s %s%s%s   ·   %s",
+                     d->id, d->ip[0] ? "IP" : "", d->ip, d->ver[0] ? "   ·   v" : "", d->ver,
+                     d->online ? "在线" : "离线");
+        } else {
+            snprintf(line2, sizeof(line2), "ID %s   ·   %s", d->id, d->online ? "在线" : "离线");
+        }
         RECT sr = { card.left + 48, card.top + 46, card.left + 480, card.top + 72 };
         draw_text_mid(hdc, line2, &sr, CLR_TEXT_SUB, 12, 400, NULL, 0);
 
@@ -468,12 +474,13 @@ void kg_ui_paint(HWND hwnd)
     g_gfx = &gfx;
 
     paint_side(hdc, rc);
+    RECT body = { 200, 0, rc.right, rc.bottom };
     switch (g_page) {
-    case 0: paint_devices(hdc, rc); break;
-    case 1: paint_lockpage(hdc, rc); break;
-    case 2: paint_killpage(hdc, rc); break;
-    case 3: paint_schedpage(hdc, rc); break;
-    case 4: paint_setpage(hdc, rc); break;
+    case 0: paint_devices(hdc, body); break;
+    case 1: paint_lockpage(hdc, body); break;
+    case 2: paint_killpage(hdc, body); break;
+    case 3: paint_schedpage(hdc, body); break;
+    case 4: paint_setpage(hdc, body); break;
     default: break;
     }
     g_gfx = saved;
@@ -492,7 +499,7 @@ static bool hit(const RECT *r, int mx, int my)
 
 int kg_ui_hit_test(HWND hwnd, int mx, int my, int *out_action, int *out_index)
 {
-    RECT rc = side_rect(hwnd);
+    RECT rc = content_rect(hwnd);
     *out_action = KG_ACT_NONE;
     *out_index = -1;
 
@@ -561,7 +568,7 @@ int kg_ui_hit_test(HWND hwnd, int mx, int my, int *out_action, int *out_index)
 /* ---------------- 控件可见性 ---------------- */
 static void layout_edits(HWND hwnd)
 {
-    RECT rc = side_rect(hwnd);
+    RECT rc = content_rect(hwnd);
     ShowWindow(g_edit_title, g_page == 1 ? SW_SHOW : SW_HIDE);
     ShowWindow(g_edit_note,  g_page == 1 ? SW_SHOW : SW_HIDE);
     ShowWindow(g_edit_kill,  g_page == 2 ? SW_SHOW : SW_HIDE);
@@ -886,9 +893,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow)
     wc.hIcon         = LoadIconW(NULL, IDI_APPLICATION);
     RegisterClassExW(&wc);
 
-    wchar_t wtitle[256];
-    MultiByteToWideChar(CP_UTF8, 0, KG_PARENT_TITLE, -1, wtitle, 256);
-    HWND hwnd = CreateWindowExW(0, L"KidGuardParent", wtitle,
+    HWND hwnd = CreateWindowExW(0, L"KidGuardParent", L"家庭管控 · 家长端",
                                 WS_OVERLAPPEDWINDOW & ~WS_THICKFRAME,
                                 CW_USEDEFAULT, CW_USEDEFAULT, 960, 640,
                                 NULL, NULL, hInst, NULL);

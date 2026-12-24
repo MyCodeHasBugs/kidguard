@@ -35,6 +35,10 @@ g++ $CFLAGS -Iinclude -Isrc/parent \
     "$OUT/kg_common.o" "$OUT/kg_protocol.o" "$OUT/kg_config.o" \
     -o "$OUT/kg-parent.exe" $LDFLAGS -mwindows
 
+echo "[附加] 编译孩子端静默安装薄壳 kg-install.exe..."
+gcc $CFLAGS -c src/installer/kg-install.c -o "$OUT/kg-install.o"
+gcc $CFLAGS -o "$OUT/kg-install.exe" "$OUT/kg-install.o" -lshell32 -ladvapi32
+
 echo
 echo "完成，产物："
 ls -la "$OUT"

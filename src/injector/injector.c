@@ -20,13 +20,15 @@ static DWORD find_pid(const char *target)
 
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return 0;
-    PROCESSENTRY32A pe;
+    PROCESSENTRY32W pe;
     pe.dwSize = sizeof(pe);
     DWORD found = 0;
-    if (Process32FirstA(snap, &pe)) {
+    if (Process32FirstW(snap, &pe)) {
         do {
-            if (kg_streq_ci(pe.szExeFile, target)) { found = pe.th32ProcessID; break; }
-        } while (Process32NextA(snap, &pe));
+            char nm[520];
+            WideCharToMultiByte(CP_UTF8, 0, pe.szExeFile, -1, nm, (int)sizeof(nm), NULL, NULL);
+            if (kg_streq_ci(nm, target)) { found = pe.th32ProcessID; break; }
+        } while (Process32NextW(snap, &pe));
     }
     CloseHandle(snap);
     return found;
@@ -127,14 +129,14 @@ int kg_inject_all_windows(void)
     int n = 0;
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return 0;
-    PROCESSENTRY32A pe;
+    PROCESSENTRY32W pe;
     pe.dwSize = sizeof(pe);
-    if (Process32FirstA(snap, &pe)) {
+    if (Process32FirstW(snap, &pe)) {
         do {
             DWORD pid = pe.th32ProcessID;
             if (pid == 0 || pid == GetCurrentProcessId()) continue;
             if (inject_pid(pid, dll) == 0) n++;
-        } while (Process32NextA(snap, &pe));
+        } while (Process32NextW(snap, &pe));
     }
     CloseHandle(snap);
     kg_logf(KG_LOG_INFO, "批量注入完成，成功 %d 个进程", n);

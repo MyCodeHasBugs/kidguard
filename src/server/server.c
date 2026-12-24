@@ -205,6 +205,12 @@ static void handle_payload(client_t *c, char *payload, int len)
             if (!dev[0]) snprintf(dev, sizeof(dev), "node-%d", c->fd);
             snprintf(c->dev,  sizeof(c->dev),  "%s", dev);
             snprintf(c->name, sizeof(c->name), "%s", name[0] ? name : dev);
+            /* 回执确认设备 ID，客户端据此对齐自己的 dev */
+            {
+                char ack[192];
+                int an = snprintf(ack, sizeof(ack), "{\"cmd\":2,\"dev\":\"%s\"}", c->dev);
+                send_frame(c->fd, ack, an);
+            }
             printf("[+] 孩子端接入: %s (%s) fd=%d\n", c->dev, c->name, c->fd);
             /* 通知所有家长端有新设备 */
             char note[256];
@@ -216,46 +222,18 @@ static void handle_payload(client_t *c, char *payload, int len)
         return;
     }
 
-    if (cmd == CMD_CHILD) {
-        /* 家长端 -> 指定孩子端 */
-        char target[64] = "*";
-        json_get_str(payload, "target", target, sizeof(target));
-        int op = json_get_int(payload, "op", 0);
-
-        /* 解包：把 op 还原成 cmd，再去掉 parent 包装字段 */
-        static char rebuilt[KG_MAX_FRAME];
-        snprintf(rebuilt, sizeof(rebuilt), "{\"cmd\":%d", op);
-        size_t off = strlen(rebuilt);
-        /* 复制其余字段（跳过开头的 {"cmd":CHILD,"op":N,"role":"parent","target":"X" 部分） */
-        const char *p = payload;
-        const char *end = payload + len;
-        while (p < end && *p != ',') p++;
-        if (p < end) p++;                      /* 跳过 ',' */
-        int skip = 0;
-        while (p < end) {                      /* 跳过 op/role/target 三个字段 */
-            const char *fstart = p;
-            while (p < end && *p != ',' && *p != '}') p++;
-            size_t flen = (size_t)(p - fstart);
-            if (flen > 2) {
-                char field[64];
-                size_t n = flen < sizeof(field) - 1 ? flen : sizeof(field) - 1;
-                memcpy(field, fstart, n);
-                field[n] = '\0';
-                if (strstr(field, "\"op\"") || strstr(field, "\"role\"") ||
-                    strstr(field, "\"target\"")) {
-                    skip = 1;
-                } else {
-                    skip = 0;
-                }
-            }
-            if (!skip) {
-                off += (size_t)snprintf(rebuilt + off, sizeof(rebuilt) - off, "%.*s",
-                                        (int)(p - fstart), fstart);
-            }
-            if (p < end && *p == ',') p++;
+    /*
+     * 家长端的定向命令：只要带 target 字段，就按 target 原样转发，
+     * 服务器不修改 payload 内容（避免脆弱的手写 JSON 字段切分）。
+     */
+    char target[64] = "";
+    if (json_get_str(payload, "target", target, sizeof(target)) == 0) {
+        if (cmd == CMD_CHILD_ACK) {
+            /* 家长端请求拉取在线设备列表 */
+            send_device_list(c->fd);
+            return;
         }
-        off += (size_t)snprintf(rebuilt + off, sizeof(rebuilt) - off, "}");
-        forward_to_child(target, rebuilt, (int)off);
+        forward_to_child(target, payload, len);
         return;
     }
 

@@ -56,36 +56,14 @@ int kg_recv_frame(kg_sock s, char *out, int out_cap, int *out_len)
     return 0;
 }
 
-char *kg_build_frame(const kg_json *msg, int *out_len)
+int kg_send_msg(kg_sock s, const kg_json *msg)
 {
+    if (!msg) return -1;
     char *payload = kg_json_dump(msg);
-    if (!payload) return NULL;
-    size_t plen = strlen(payload);
-    char *frame = (char *)malloc(plen + KG_FRAME_HDR + 1);
-    if (!frame) { free(payload); return NULL; }
-    unsigned int n = (unsigned int)plen;
-    frame[0] = (char)((n >> 24) & 0xFF);
-    frame[1] = (char)((n >> 16) & 0xFF);
-    frame[2] = (char)((n >> 8) & 0xFF);
-    frame[3] = (char)(n & 0xFF);
-    memcpy(frame + KG_FRAME_HDR, payload, plen);
-    if (out_len) *out_len = (int)(plen + KG_FRAME_HDR);
+    if (!payload) return -1;
+    int r = kg_send_frame(s, payload, (int)strlen(payload));
     free(payload);
-    return frame;
-}
-
-kg_json *kg_parse_frame(const char *buf, int len)
-{
-    if (len < KG_FRAME_HDR) return NULL;
-    const char *payload = buf + KG_FRAME_HDR;
-    int plen = len - KG_FRAME_HDR;
-    char *tmp = (char *)malloc((size_t)plen + 1);
-    if (!tmp) return NULL;
-    memcpy(tmp, payload, (size_t)plen);
-    tmp[plen] = '\0';
-    kg_json *j = kg_json_parse(tmp, NULL, 0);
-    free(tmp);
-    return j;
+    return r > 0 ? 0 : -1;
 }
 
 kg_json *kg_msg(int cmd)

@@ -58,23 +58,12 @@ kg_sock kg_parent_connect_server(void)
     return s;
 }
 
-/* 向指定设备下发一条命令（经服务器路由）
- * 包装成 KG_CMD_CHILD，原命令码放进 "op"，由服务器解包后转发。 */
+/* 向指定设备下发一条命令（经服务器按 target 路由，payload 原样转发） */
 int kg_parent_send_to_device(const char *dev, kg_json *cmd)
 {
     if (!cmd || g_parent.server == KG_INVALID_SOCK) return -1;
-    int orig = kg_json_int(cmd, "cmd", 0);
-    kg_json_set(cmd, "op",   kg_json_new_num(orig));
-    kg_json_set(cmd, "cmd",  kg_json_new_num(KG_CMD_CHILD));
-    kg_json_set(cmd, "role", kg_json_new_str("parent"));
     kg_json_set(cmd, "target", kg_json_new_str(dev ? dev : "*"));
-
-    int len = 0;
-    char *frame = kg_build_frame(cmd, &len);
-    if (!frame) return -1;
-    int r = kg_send_frame(g_parent.server, frame, len);
-    free(frame);
-    return r > 0 ? 0 : -1;
+    return kg_send_msg(g_parent.server, cmd);
 }
 
 static void device_upsert(const char *id, const char *name, const char *ip,
@@ -165,17 +154,12 @@ void kg_parent_net_loop(void)
             kg_json *hello = kg_msg(KG_CMD_HELLO);
             kg_json_set(hello, "role", kg_json_new_str("parent"));
             kg_json_set(hello, "ver",  kg_json_new_str(KG_VERSION));
-            int l = 0;
-            char *fr = kg_build_frame(hello, &l);
-            if (fr) { kg_send_frame(g_parent.server, fr, l); free(fr); }
+            kg_send_msg(g_parent.server, hello);
             kg_json_free(hello);
             /* 拉一次设备列表 */
-            kg_json *req = kg_msg(KG_CMD_CHILD);
-            kg_json_set(req, "target", kg_json_new_str("*"));
-            kg_json_set(req, "op", kg_json_new_str("list"));
-            int l2 = 0;
-            char *fr2 = kg_build_frame(req, &l2);
-            if (fr2) { kg_send_frame(g_parent.server, fr2, l2); free(fr2); }
+            kg_json *req = kg_msg(KG_CMD_CHILD_ACK);
+            kg_json_set(req, "type", kg_json_new_str("list"));
+            kg_send_msg(g_parent.server, req);
             kg_json_free(req);
         }
 
@@ -183,7 +167,7 @@ void kg_parent_net_loop(void)
         setsockopt((SOCKET)g_parent.server, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof(tv));
         int r = kg_recv_frame(g_parent.server, buf, (int)sizeof(buf) - 1, &len);
         if (r == 0) {
-            kg_json *m = kg_parse_frame(buf, len);
+            kg_json *m = kg_json_parse(buf, NULL, 0);
             if (m) { handle_server_msg(m); kg_json_free(m); }
             PostMessage(g_parent.hwnd, WM_APP_REFRESH, 0, 0);
         } else {
@@ -259,11 +243,8 @@ int kg_parent_push_rules(const char *dev)
 void kg_parent_refresh_devices(void)
 {
     if (g_parent.server == KG_INVALID_SOCK) return;
-    kg_json *req = kg_msg(KG_CMD_CHILD);
-    kg_json_set(req, "target", kg_json_new_str("*"));
-    kg_json_set(req, "op", kg_json_new_str("list"));
-    int l = 0;
-    char *fr = kg_build_frame(req, &l);
-    if (fr) { kg_send_frame(g_parent.server, fr, l); free(fr); }
+    kg_json *req = kg_msg(KG_CMD_CHILD_ACK);
+    kg_json_set(req, "type", kg_json_new_str("list"));
+    kg_send_msg(g_parent.server, req);
     kg_json_free(req);
 }

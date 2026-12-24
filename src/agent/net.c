@@ -65,12 +65,7 @@ kg_sock kg_net_connect(void)
 int kg_net_send_json(kg_json *msg)
 {
     if (!msg || g_agent.sock == KG_INVALID_SOCK) return -1;
-    int len = 0;
-    char *frame = kg_build_frame(msg, &len);
-    if (!frame) return -1;
-    int r = kg_send_frame(g_agent.sock, frame, len);
-    free(frame);
-    return r > 0 ? 0 : -1;
+    return kg_send_msg(g_agent.sock, msg);
 }
 
 void kg_net_report_status(void)
@@ -212,7 +207,7 @@ void kg_net_loop(void)
 
         int r = kg_recv_frame(g_agent.sock, buf, (int)sizeof(buf) - 1, &len);
         if (r == 0) {
-            kg_json *m = kg_parse_frame(buf, len);
+            kg_json *m = kg_json_parse(buf, NULL, 0);
             if (m) {
                 int stop = handle_message(m);
                 kg_json_free(m);

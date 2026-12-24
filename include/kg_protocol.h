@@ -27,16 +27,17 @@ typedef struct {
 /* 发送一帧（自动加长度头）。成功返回写入字节数，失败 -1 */
 int  kg_send_frame(kg_sock s, const char *payload, int len);
 
-/* 接收一帧（读长度头 + payload）。
+/* 接收一帧：读长度头后返回纯 payload（不含长度头），直接交给 kg_json_parse。
  * out 需指向至少 KG_MAX_FRAME 容量；out_len 写入实际长度。
  * 返回 0 成功，-1 失败（连接断开/超限） */
 int  kg_recv_frame(kg_sock s, char *out, int out_cap, int *out_len);
 
-/* 建帧：把 JSON 序列化后包成完整字节串（含长度头），调用方 free() */
-char *kg_build_frame(const kg_json *msg, int *out_len);
+/*
+ * 发送一条 JSON 消息（唯一推荐的网络发送入口）：
+ * 序列化成裸 payload，再交给 kg_send_frame 加长度头。
+ */
+int  kg_send_msg(kg_sock s, const kg_json *msg);
 
-/* 解析一帧：剥掉长度头并解析 JSON */
-kg_json *kg_parse_frame(const char *buf, int len);
 
 /* 便捷：构造一条只有 cmd 的消息 */
 kg_json *kg_msg(int cmd);

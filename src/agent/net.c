@@ -181,8 +181,10 @@ static int handle_message(kg_json *m)
 
 void kg_net_loop(void)
 {
-    static char buf[KG_MAX_FRAME + 16];
-    int  len = 0;
+    static char frame[KG_MAX_FRAME + 16];
+    static char tmp[65536];
+    kg_stream stream;
+    kg_stream_init(&stream);
 
     while (InterlockedCompareExchange(&g_agent.running, 0, 0)) {
         if (g_agent.sock == KG_INVALID_SOCK) {
@@ -201,29 +203,44 @@ void kg_net_loop(void)
             kg_net_report_status();
         }
 
-        /* recv 超时 1 秒，方便定期 tick */
+        /* recv 超时 1 秒，方便定期 tick；超时只代表本轮没数据，缓冲里的字节保留 */
         DWORD tv = 1000;
         setsockopt((SOCKET)g_agent.sock, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof(tv));
 
-        int r = kg_recv_frame(g_agent.sock, buf, (int)sizeof(buf) - 1, &len);
-        if (r == 0) {
-            kg_json *m = kg_json_parse(buf, NULL, 0);
-            if (m) {
-                int stop = handle_message(m);
-                kg_json_free(m);
-                if (stop) break;
+        int got = recv((SOCKET)g_agent.sock, tmp, (int)sizeof(tmp), 0);
+        if (got > 0) {
+            kg_stream_feed(&stream, tmp, (size_t)got);
+            int len2 = 0;
+            for (;;) {
+                int st = kg_stream_next(&stream, frame, (int)sizeof(frame) - 1, &len2);
+                if (st == 0) break;
+                if (st < 0) {
+                    kg_logf(KG_LOG_WARN, "帧协议错误，重置接收缓冲");
+                    kg_stream_reset(&stream);
+                    break;
+                }
+                char err[128];
+                kg_json *m = kg_json_parse(frame, err, sizeof(err));
+                if (m) {
+                    int stop = handle_message(m);
+                    kg_json_free(m);
+                    if (stop) { kg_stream_free(&stream); return; }
+                } else {
+                    kg_logf(KG_LOG_WARN, "收到无法解析的消息: %s (长度 %d)", err, len2);
+                }
             }
         } else {
-            /* 超时会返回 SOCKET_ERROR + WSAETIMEDOUT，这里统一当"没数据"处理 */
             int err = WSAGetLastError();
             if (err != WSAETIMEDOUT && err != WSAEWOULDBLOCK) {
                 kg_logf(KG_LOG_WARN, "连接断开 (WSA %d)，3 秒后重连", err);
                 closesocket((SOCKET)g_agent.sock);
                 g_agent.sock = KG_INVALID_SOCK;
+                kg_stream_reset(&stream);
                 kg_sleep_ms(3000);
             }
         }
     }
+    kg_stream_free(&stream);
     if (g_agent.sock != KG_INVALID_SOCK) {
         closesocket((SOCKET)g_agent.sock);
         g_agent.sock = KG_INVALID_SOCK;

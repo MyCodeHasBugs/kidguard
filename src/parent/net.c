@@ -143,8 +143,10 @@ static void handle_server_msg(kg_json *m)
 
 void kg_parent_net_loop(void)
 {
-    static char buf[KG_MAX_FRAME + 16];
-    int len = 0;
+    static char frame[KG_MAX_FRAME + 16];
+    static char tmp[65536];
+    kg_stream stream;
+    kg_stream_init(&stream);
 
     while (g_parent.stop_event && WaitForSingleObject(g_parent.stop_event, 0) == WAIT_TIMEOUT) {
         if (g_parent.server == KG_INVALID_SOCK) {
@@ -163,23 +165,30 @@ void kg_parent_net_loop(void)
             kg_json_free(req);
         }
 
-        DWORD tv = 500;
-        setsockopt((SOCKET)g_parent.server, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof(tv));
-        int r = kg_recv_frame(g_parent.server, buf, (int)sizeof(buf) - 1, &len);
-        if (r == 0) {
-            kg_json *m = kg_json_parse(buf, NULL, 0);
-            if (m) { handle_server_msg(m); kg_json_free(m); }
-            PostMessage(g_parent.hwnd, WM_APP_REFRESH, 0, 0);
+        int got = recv((SOCKET)g_parent.server, tmp, (int)sizeof(tmp), 0);
+        if (got > 0) {
+            kg_stream_feed(&stream, tmp, (size_t)got);
+            int len2 = 0;
+            for (;;) {
+                int st = kg_stream_next(&stream, frame, (int)sizeof(frame) - 1, &len2);
+                if (st == 0) break;
+                if (st < 0) { kg_stream_reset(&stream); break; }
+                kg_json *m = kg_json_parse(frame, NULL, 0);
+                if (m) { handle_server_msg(m); kg_json_free(m); }
+                PostMessage(g_parent.hwnd, WM_APP_REFRESH, 0, 0);
+            }
         } else {
             int err = WSAGetLastError();
             if (err != WSAETIMEDOUT && err != WSAEWOULDBLOCK) {
                 closesocket((SOCKET)g_parent.server);
                 g_parent.server = KG_INVALID_SOCK;
+                kg_stream_reset(&stream);
                 device_mark_offline();
                 kg_sleep_ms(3000);
             }
         }
     }
+    kg_stream_free(&stream);
     if (g_parent.server != KG_INVALID_SOCK) {
         closesocket((SOCKET)g_parent.server);
         g_parent.server = KG_INVALID_SOCK;

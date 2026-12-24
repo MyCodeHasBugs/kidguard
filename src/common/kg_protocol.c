@@ -66,6 +66,69 @@ int kg_send_msg(kg_sock s, const kg_json *msg)
     return r > 0 ? 0 : -1;
 }
 
+void kg_stream_init(kg_stream *st)
+{
+    st->buf = NULL;
+    st->len = st->cap = 0;
+}
+
+void kg_stream_reset(kg_stream *st)
+{
+    st->len = 0;
+}
+
+void kg_stream_free(kg_stream *st)
+{
+    free(st->buf);
+    st->buf = NULL;
+    st->len = st->cap = 0;
+}
+
+int kg_stream_feed(kg_stream *st, const void *data, size_t n)
+{
+    if (!st || (!data && n)) return -1;
+    if (st->len + n > KG_MAX_FRAME + 65536) {
+        /* 超限保护：缓冲区里塞了太多无法组成帧的数据，清空重来 */
+        st->len = 0;
+        return -1;
+    }
+    if (st->len + n + 1 > st->cap) {
+        size_t nc = st->cap ? st->cap * 2 : 8192;
+        while (nc < st->len + n + 1) nc *= 2;
+        char *p = (char *)realloc(st->buf, nc);
+        if (!p) return -1;
+        st->buf = p;
+        st->cap = nc;
+    }
+    memcpy(st->buf + st->len, data, n);
+    st->len += n;
+    st->buf[st->len] = '\0';
+    return 0;
+}
+
+int kg_stream_next(kg_stream *st, char *out, int out_cap, int *out_len)
+{
+    if (!st || !out || out_cap < 2) return -1;
+    if (st->len < KG_FRAME_HDR) return 0;
+
+    const unsigned char *h = (const unsigned char *)st->buf;
+    size_t n = ((size_t)h[0] << 24) | ((size_t)h[1] << 16) | ((size_t)h[2] << 8) | (size_t)h[3];
+    if (n > KG_MAX_FRAME || n + KG_FRAME_HDR > (size_t)out_cap) return -1;
+    if (st->len < KG_FRAME_HDR + n) return 0;
+
+    /* 先拷出来再前移缓冲，顺序不能反 */
+    if (n) memcpy(out, st->buf + KG_FRAME_HDR, n);
+    out[n] = '\0';
+    if (out_len) *out_len = (int)n;
+
+    size_t consumed = KG_FRAME_HDR + n;
+    if (st->len > consumed)
+        memmove(st->buf, st->buf + consumed, st->len - consumed);
+    st->len -= consumed;
+    st->buf[st->len] = '\0';
+    return 1;
+}
+
 kg_json *kg_msg(int cmd)
 {
     kg_json *m = kg_json_new_obj();

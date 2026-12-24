@@ -39,6 +39,24 @@ int  kg_recv_frame(kg_sock s, char *out, int out_cap, int *out_len);
 int  kg_send_msg(kg_sock s, const kg_json *msg);
 
 
+/* ---------------- 流式拆包器（网络循环推荐用法） ----------------
+ * 网络字节流可能半包、粘包、或 recv 超时后断续到达。
+ * 做法：每次 recv 到的字节 feed 进去，再循环 next() 取完整帧。
+ * next() 输出的 out 一定是 NUL 结尾的纯 JSON 文本，可直接交给 kg_json_parse。
+ */
+typedef struct {
+    char  *buf;
+    size_t len;
+    size_t cap;
+} kg_stream;
+
+void kg_stream_init(kg_stream *st);
+int  kg_stream_feed(kg_stream *st, const void *data, size_t n);
+/* 返回 1=取到一帧, 0=数据还不够, -1=协议错误（长度超限） */
+int  kg_stream_next(kg_stream *st, char *out, int out_cap, int *out_len);
+void kg_stream_free(kg_stream *st);
+void kg_stream_reset(kg_stream *st);
+
 /* 便捷：构造一条只有 cmd 的消息 */
 kg_json *kg_msg(int cmd);
 void    kg_msg_set_int(kg_json *m, const char *k, int v);

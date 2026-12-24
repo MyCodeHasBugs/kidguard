@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-端到端测试：用真实编译出的 kg-agent.exe 验证
-  1. 连接与握手（agent 连 mock 服务器并注册）
-  2. 黑名单 taskkill（启动一个测试进程，下发黑名单后观察它被杀掉）
-  3. 锁定窗口出现 + 标题为默认值
-  4. 家长端改标题 -> 锁定窗口标题实时变更
-  5. 解锁 -> 锁定窗口消失
-  6. 黑名单移除后不再误杀
+端到端测试 v2：真实 kg-server.exe + 真实 kg-agent.exe + 脚本扮演的家长端协议。
 
-副作用提示：第 3~5 步会真的弹出全屏锁定窗口约 6 秒，并最小化其他窗口，
-随后自动解锁恢复。
+链路：  测试脚本(家长端协议) <---> kg-server.exe <---> kg-agent.exe
+
+验证：
+  1. 服务器能看到孩子端上线（设备列表推送 / 拉取）
+  2. 定向命令路由：黑名单 taskkill（测试进程被杀）与清除黑名单
+  3. 锁定指令 -> 全屏锁定窗口出现，标题为默认「你的电脑已被锁定」
+  4. 家长端改标题 -> 锁定窗口标题实时变为新值
+  5. 解锁 -> 窗口消失
+
+说明：第 3~5 步会真的锁定屏幕约 5 秒，期间最小化其他窗口，随后自动解锁恢复。
 """
 import ctypes
 import json
 import os
+import queue
 import shutil
 import socket
 import struct
@@ -26,16 +29,21 @@ from ctypes import wintypes
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "dist", "win")
-PORT = int(os.environ.get("E2E_PORT", "54591"))
+PORT = int(os.environ.get("E2E_PORT", "54592"))
 AGENT = os.path.join(BIN, "kg-agent.exe")
+SERVER = os.path.join(BIN, "kg-server.exe")
 
 u32 = ctypes.windll.user32
 u32.FindWindowW.restype = wintypes.HWND
 u32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
 
-children = []
-lock = threading.Lock()
-stop_flag = False
+inbox = queue.Queue()
+results = []
+
+
+def check(name, ok, detail=""):
+    results.append(ok)
+    print(f"{'✅' if ok else '❌'} {name}  {detail}", flush=True)
 
 
 def send_frame(sock, obj):
@@ -58,57 +66,21 @@ def recv_frame(sock):
     if not h:
         return None
     n = struct.unpack(">I", h)[0]
-    if n > 1024 * 1024:
-        return None
     p = recv_exact(sock, n)
     if p is None:
         return None
     return json.loads(p.decode("utf-8"))
 
 
-def serve_conn(conn, addr):
+def reader_loop(sock):
     try:
-        m = recv_frame(conn)
-        if not m:
-            return
-        role = m.get("role", "child")
-        print(f"[server] 新连接 role={role} msg={m}", flush=True)
-        if role != "child":
-            return
-        dev = m.get("dev") or f"test-{addr[1]}"
-        send_frame(conn, {"cmd": 2, "dev": dev})
-        with lock:
-            children.append((dev, conn))
-        print(f"[server] 孩子端注册成功 dev={dev} name={m.get('name')}", flush=True)
-        # 继续收状态上报
-        while not stop_flag:
-            msg = recv_frame(conn)
-            if msg is None:
+        while True:
+            m = recv_frame(sock)
+            if m is None:
                 break
-            print(f"[server] 收到上报 cmd={msg.get('cmd')} locked={msg.get('locked')}", flush=True)
-    except Exception as e:
-        print("[server] 连接异常:", e, flush=True)
-    finally:
-        try:
-            conn.close()
-        except Exception:
-            pass
-
-
-def server_loop():
-    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    srv.bind(("127.0.0.1", PORT))
-    srv.listen(8)
-    srv.settimeout(1)
-    print(f"[server] 监听 127.0.0.1:{PORT}", flush=True)
-    while not stop_flag:
-        try:
-            c, a = srv.accept()
-        except socket.timeout:
-            continue
-        threading.Thread(target=serve_conn, args=(c, a), daemon=True).start()
-    srv.close()
+            inbox.put(m)
+    except Exception:
+        pass
 
 
 def find_lock_window():
@@ -120,135 +92,156 @@ def find_lock_window():
     return h, buf.value
 
 
-def broadcast(cmd_obj):
-    with lock:
-        targets = list(children)
-    for dev, conn in targets:
-        try:
-            send_frame(conn, cmd_obj)
-        except Exception as e:
-            print("发送失败:", e)
-
-
-def wait_child(timeout=10):
+def collect(seconds):
+    out = []
     t0 = time.time()
-    while time.time() - t0 < timeout:
-        with lock:
-            if children:
-                return True
-        time.sleep(0.2)
-    return False
+    while time.time() - t0 < seconds:
+        try:
+            out.append(inbox.get(timeout=0.1))
+        except queue.Empty:
+            pass
+    return out
 
 
-results = []
-
-
-def check(name, ok, detail=""):
-    results.append((name, ok, detail))
-    print(f"{'✅' if ok else '❌'} {name}  {detail}", flush=True)
+def drain_list():
+    while True:
+        try:
+            inbox.get_nowait()
+        except queue.Empty:
+            return
 
 
 def main():
-    global stop_flag
-    if not os.path.exists(AGENT):
-        print("找不到", AGENT)
+    if not (os.path.exists(AGENT) and os.path.exists(SERVER)):
+        print("缺少编译产物", AGENT, SERVER)
         sys.exit(2)
 
-    threading.Thread(target=server_loop, daemon=True).start()
-    time.sleep(0.5)
+    srv_proc = subprocess.Popen([SERVER, str(PORT)], stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT)
+    time.sleep(1.0)
+    print(f"server pid={srv_proc.pid}", flush=True)
 
     env = dict(os.environ)
     env["KG_SERVER_HOST"] = "127.0.0.1"
     env["KG_SERVER_PORT"] = str(PORT)
     agent = subprocess.Popen([AGENT, "--console"], env=env,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    print(f"agent pid={agent.pid}", flush=True)
 
+    psock = None
     try:
-        # 1) 握手
-        ok = wait_child(10)
-        check("1. agent 连接并注册到服务器", ok)
-        if not ok:
-            return
+        # 等 agent 连上服务器
+        time.sleep(2.5)
 
-        time.sleep(1.5)  # 等黑名单首轮扫描
+        # 家长端（脚本模拟）连服务器
+        psock = socket.create_connection(("127.0.0.1", PORT), timeout=5)
+        threading.Thread(target=reader_loop, args=(psock,), daemon=True).start()
+        send_frame(psock, {"cmd": 1, "role": "parent", "ver": "1.0.0"})
+        msgs = collect(2.0)
 
-        # 2) 黑名单：复制一个 explorer 子进程副本（用无害的 timeout/ping 命令副本）
+        devs = []
+        for m in msgs:
+            if m.get("type") in ("list", "hello") and m.get("devices"):
+                devs = [d["dev"] for d in m["devices"]]
+            if m.get("type") == "hello" and m.get("dev"):
+                devs.append(m["dev"])
+        devs = list(dict.fromkeys(devs))
+
+        # 主动拉一次列表确认
+        send_frame(psock, {"cmd": 33, "type": "list"})
+        for m in collect(1.5):
+            if m.get("type") == "list":
+                devs = [d["dev"] for d in m.get("devices", [])]
+        print("设备列表:", devs, flush=True)
+        check("1. 孩子端在服务器上线且家长端可见", len(devs) >= 1, f"devs={devs}")
+        target = devs[0] if devs else "*"
+
+        # 2) 黑名单测试
         tmpdir = os.path.join(os.environ["TEMP"], "kg-e2e")
         os.makedirs(tmpdir, exist_ok=True)
         fake = os.path.join(tmpdir, "kge2efake.exe")
         shutil.copyfile(r"C:\Windows\System32\notepad.exe", fake)
 
-        # 先设空黑名单，启动它，确认能活着
-        broadcast({"cmd": 19, "kills": []})
-        time.sleep(0.5)
+        send_frame(psock, {"cmd": 19, "target": target, "kills": []})
+        time.sleep(0.6)
         p = subprocess.Popen([fake], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        time.sleep(1.5)
-        alive_before = p.poll() is None
-        check("2a. 未设黑名单时测试进程正常运行", alive_before)
+        time.sleep(1.2)
+        check("2a. 未设黑名单时测试程序正常运行", p.poll() is None)
 
-        # 下发黑名单
-        broadcast({"cmd": 19, "kills": [{"exe": "kge2efake.exe", "display": "测试程序"}]})
-        time.sleep(2.5)
-        killed = p.poll() is not None
-        check("2b. 下发黑名单后进程被 taskkill", killed, f"返回码={p.poll()}")
-
-        # 移出黑名单再测一次（不杀）
-        broadcast({"cmd": 19, "kills": []})
-        time.sleep(0.5)
-        p2 = subprocess.Popen([fake], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        time.sleep(2.0)
-        check("2c. 清空黑名单后不再误杀", p2.poll() is None)
-        if p2.poll() is None:
-            p2.kill()
+        send_frame(psock, {"cmd": 19, "target": target,
+                           "kills": [{"exe": "kge2efake.exe", "display": "测试程序"}]})
+        time.sleep(2.8)
+        check("2b. 下发黑名单后进程被终止", p.poll() is not None, f"返回码={p.poll()}")
         try:
             p.kill()
         except Exception:
             pass
 
+        send_frame(psock, {"cmd": 19, "target": target, "kills": []})
+        time.sleep(0.8)
+        p2 = subprocess.Popen([fake], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(2.0)
+        check("2c. 清空黑名单后不再误杀", p2.poll() is None)
+        if p2.poll() is None:
+            p2.kill()
+
         # 3) 锁定
-        broadcast({"cmd": 16})
-        time.sleep(1.5)
+        send_frame(psock, {"cmd": 16, "target": target})
+        time.sleep(1.6)
         h, title = find_lock_window()
         check("3. 锁定后窗口出现且标题正确", h is not None and title == "你的电脑已被锁定",
               f"标题='{title}'")
 
-        # 4) 家长端改标题
-        broadcast({"cmd": 18, "title": "家长测试：该睡觉了"})
-        time.sleep(1.5)
+        # 4) 改标题
+        send_frame(psock, {"cmd": 18, "target": target, "title": "家长测试：该睡觉了"})
+        time.sleep(1.6)
         h2, title2 = find_lock_window()
         check("4. 家长端改标题实时生效", title2 == "家长测试：该睡觉了", f"标题='{title2}'")
 
         # 5) 解锁
-        broadcast({"cmd": 17})
+        send_frame(psock, {"cmd": 17, "target": target})
         time.sleep(1.5)
         h3, _ = find_lock_window()
         check("5. 解锁后锁定窗口消失", h3 is None)
 
-        # 确保一定解锁（兜底）
-        broadcast({"cmd": 17})
+        # 定向性验证：故意发给不存在的设备，不应锁定
+        send_frame(psock, {"cmd": 16, "target": "不存在的设备XYZ"})
+        time.sleep(1.5)
+        h4, _ = find_lock_window()
+        check("6. target 定向路由正确（非目标设备不执行）", h4 is None)
+
+        # 兜底解锁
+        send_frame(psock, {"cmd": 17, "target": "*"})
+
     finally:
-        try:
-            broadcast({"cmd": 17})
-        except Exception:
-            pass
+        if psock:
+            try:
+                send_frame(psock, {"cmd": 17, "target": "*"})
+            except Exception:
+                pass
+            time.sleep(0.8)
+            psock.close()
         agent.terminate()
         try:
             agent.wait(timeout=5)
         except Exception:
             agent.kill()
-        time.sleep(0.5)
+        srv_proc.terminate()
+        try:
+            srv_proc.wait(timeout=3)
+        except Exception:
+            srv_proc.kill()
+
         logp = os.path.join(os.environ["ProgramData"], "KidGuard", "agent.log")
         if os.path.exists(logp):
-            print("\n---- agent.log 尾部 ----")
             with open(logp, "rb") as f:
                 data = f.read().decode("utf-8", errors="replace")
-            print("\n".join(data.splitlines()[-25:]))
+            print("\n---- agent.log 尾部 ----")
+            print("\n".join(data.splitlines()[-22:]))
 
 
 if __name__ == "__main__":
     main()
-    failed = [r for r in results if not r[1]]
+    failed = sum(1 for r in results if not r)
     print("\n" + "=" * 50)
-    print(f"通过 {len(results) - len(failed)}/{len(results)}")
+    print(f"通过 {len(results) - failed}/{len(results)}")
     sys.exit(1 if failed else 0)

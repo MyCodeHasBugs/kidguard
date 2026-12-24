@@ -226,13 +226,13 @@ static void handle_payload(client_t *c, char *payload, int len)
      * 家长端的定向命令：只要带 target 字段，就按 target 原样转发，
      * 服务器不修改 payload 内容（避免脆弱的手写 JSON 字段切分）。
      */
+    if (cmd == CMD_CHILD_ACK) {
+        /* 家长端请求拉取在线设备列表（不带 target） */
+        send_device_list(c->fd);
+        return;
+    }
     char target[64] = "";
     if (json_get_str(payload, "target", target, sizeof(target)) == 0) {
-        if (cmd == CMD_CHILD_ACK) {
-            /* 家长端请求拉取在线设备列表 */
-            send_device_list(c->fd);
-            return;
-        }
         forward_to_child(target, payload, len);
         return;
     }

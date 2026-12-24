@@ -87,7 +87,7 @@ static int handle_message(kg_json *m)
 {
     if (!m) return 0;
     int cmd = kg_json_int(m, "cmd", -1);
-    kg_logf(KG_LOG_DEBUG, "收到命令 cmd=%d", cmd);
+    kg_logf(KG_LOG_INFO, "收到命令 cmd=%d", cmd);
 
     switch (cmd) {
     case KG_CMD_HELLO_ACK: {

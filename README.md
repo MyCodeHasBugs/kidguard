@@ -150,6 +150,7 @@ kg-agent.exe --uninstall
 ```bash
 python tests/agent_mock_test.py   # 内置模拟服务器，只测 agent 功能（7 项）
 python tests/e2e_test.py          # 真实 kg-server.exe + agent + 家长端协议，全链路（8 项）
+python tests/session_test.py      # Session 0 双层架构：管道下发 / UI 看护重建 / 状态重放（6 项）
 python tests/gui_smoke_test.py    # 启动家长端 GUI 并用 PrintWindow 截多页截图，验证界面
 python tests/uninstall_test.py    # 静默卸载：验证进程退出、自身 exe 自删、目录清理
 ```

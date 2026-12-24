@@ -101,6 +101,7 @@ static DWORD WINAPI control_thread(LPVOID p)
         /* worker 模式：确认 launcher 还活着 */
         if (g_launcher_pid) {
             static DWORD last_check = 0;
+            DWORD now = GetTickCount();
             if (now - last_check > 5000) {
                 last_check = now;
                 if (!kg_watchdog_check_launcher(g_launcher_pid)) break;

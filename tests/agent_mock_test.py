@@ -168,6 +168,15 @@ def main():
         except Exception:
             pass
         time.sleep(0.5)
+        logp = os.path.join(os.environ["ProgramData"], "KidGuard", "agent.log")
+        if os.path.exists(logp):
+            with open(logp, "rb") as f:
+                data = f.read().decode("utf-8", errors="replace")
+            lines = data.splitlines()
+            # 只看本次启动之后的
+            idx = max([i for i, l in enumerate(lines) if "启动 mode=" in l] or [0])
+            print("\n---- agent.log（本次启动）----")
+            print("\n".join(lines[idx:])[:3000])
         agent.terminate()
         try:
             agent.wait(timeout=4)

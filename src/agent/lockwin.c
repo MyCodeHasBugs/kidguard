@@ -194,7 +194,7 @@ static LRESULT CALLBACK lock_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     default:
-        return DefWindowProcA(hwnd, msg, wp, lp);
+        return DefWindowProcW(hwnd, msg, wp, lp);
     }
 }
 
@@ -234,7 +234,7 @@ static LRESULT CALLBACK pin_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         PostQuitMessage(0);
         return 0;
     default:
-        return DefWindowProcA(hwnd, msg, wp, lp);
+        return DefWindowProcW(hwnd, msg, wp, lp);
     }
 }
 

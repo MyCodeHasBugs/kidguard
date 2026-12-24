@@ -11,11 +11,15 @@
  * 默认监听 54501。
  */
 #define _CRT_SECURE_NO_WARNINGS
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+
 #ifdef _WIN32
   #include <winsock2.h>
   #include <ws2tcpip.h>
   #include <windows.h>
-  #include <errno.h>
   typedef int socklen_t;
   #define KG_CLOSE_SOCKET closesocket
 #else

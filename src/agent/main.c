@@ -93,29 +93,11 @@ static DWORD WINAPI control_thread(LPVOID p)
     while (InterlockedCompareExchange(&g_agent.running, 0, 0)) {
         kg_control_tick();
 
-        /* 规则文件可能被家长端改了，定期重载 */
-        DWORD now = GetTickCount();
-        if (now - last_rule_reload > 10000) {
-            last_rule_reload = now;
-            kg_rules tmp;
-            if (kg_rules_load(&tmp) == 0) {
-                if (!kg_streq_ci(tmp.lock_title, g_agent.rules.lock_title))
-                    kg_strlcpy(g_agent.rules.lock_title, tmp.lock_title, sizeof(g_agent.rules.lock_title));
-                if (!kg_streq_ci(tmp.lock_note, g_agent.rules.lock_note))
-                    kg_strlcpy(g_agent.rules.lock_note, tmp.lock_note, sizeof(g_agent.rules.lock_note));
-                g_agent.rules.minimize_others  = tmp.minimize_others;
-                g_agent.rules.kill_enabled     = tmp.kill_enabled;
-                g_agent.rules.schedule_enabled = tmp.schedule_enabled;
-                g_agent.rules.lock_start_min   = tmp.lock_start_min;
-                g_agent.rules.lock_end_min     = tmp.lock_end_min;
-                g_agent.rules.inject_enabled   = tmp.inject_enabled;
-                if (tmp.kill_count != g_agent.rules.kill_count) {
-                    memcpy(g_agent.rules.kills, tmp.kills, sizeof(tmp.kills));
-                    g_agent.rules.kill_count = tmp.kill_count;
-                }
-            }
-        }
-
+        /*
+         * 注意：不再定期用 rules.json 覆盖内存。
+         * 规则在启动时读一次，之后由服务器下发的指令实时维护；
+         * 若用文件定期覆盖内存，一旦文件不可写（普通权限）就会把刚下发的黑名单重置掉。
+         */
         /* worker 模式：确认 launcher 还活着 */
         if (g_launcher_pid) {
             static DWORD last_check = 0;

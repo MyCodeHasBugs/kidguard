@@ -121,7 +121,8 @@ static int handle_message(kg_json *m)
         const char *t = kg_json_str(m, "title", NULL);
         if (t) {
             kg_strlcpy(g_agent.rules.lock_title, t, sizeof(g_agent.rules.lock_title));
-            kg_rules_save(&g_agent.rules);
+            if (kg_rules_save(&g_agent.rules) != 0)
+                kg_logf(KG_LOG_ERR, "rules.json 保存失败（权限不足？），本次仅内存生效");
             if (g_agent.locked) kg_lock_show(g_agent.rules.lock_title, g_agent.rules.lock_note);
         }
         break;
@@ -142,7 +143,9 @@ static int handle_message(kg_json *m)
                 const char *dp = kg_json_str(it, "display", "");
                 kg_strlcpy(k->display, (*dp ? dp : exe), sizeof(k->display));
             }
-            kg_rules_save(&g_agent.rules);
+            if (kg_rules_save(&g_agent.rules) != 0)
+                kg_logf(KG_LOG_ERR, "rules.json 保存失败（权限不足？），黑名单仅内存生效");
+            kg_logf(KG_LOG_INFO, "黑名单已更新：%d 项，kill_enabled=%d", g_agent.rules.kill_count, g_agent.rules.kill_enabled);
             kg_control_kill_blacklisted();
         }
         break;

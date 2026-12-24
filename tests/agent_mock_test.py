@@ -104,6 +104,14 @@ def main():
     threading.Thread(target=server_thread, daemon=True).start()
     time.sleep(0.4)
 
+    # 清理残留规则文件，保证默认标题断言可重复
+    cfg = os.path.join(os.environ["ProgramData"], "KidGuard", "rules.json")
+    if os.path.exists(cfg):
+        try:
+            os.remove(cfg)
+        except OSError as e:
+            print("删除旧 rules.json 失败:", e)
+
     env = dict(os.environ)
     env["KG_SERVER_HOST"] = "127.0.0.1"
     env["KG_SERVER_PORT"] = str(PORT)
@@ -144,6 +152,9 @@ def main():
         if p2.poll() is None:
             p2.kill()
 
+        # 显式下发默认标题再锁定（避免受历史配置影响）
+        to_child({"cmd": 18, "title": "你的电脑已被锁定"})
+        time.sleep(0.6)
         # 锁定
         to_child({"cmd": 16})
         time.sleep(1.6)

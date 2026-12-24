@@ -92,6 +92,12 @@ int kg_install_service(void)
              KG_TASK_NAME, target);
     run_quiet(line);
 
+    /* 放开目录写权限给 Users：配置/规则文件由运行中的进程维护，
+       不放开会导致普通权限下写 rules.json 失败。 */
+    snprintf(line, sizeof(line),
+             "icacls \"%s\" /grant Users:(OI)(CI)M /T", dir);
+    run_quiet(line);
+
     /* 立即拉起一次 */
     snprintf(line, sizeof(line),
              "schtasks /Run /TN \"%s\"", KG_TASK_NAME);

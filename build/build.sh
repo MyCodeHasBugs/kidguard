@@ -19,7 +19,7 @@ gcc $CFLAGS -Iinclude -c src/common/kg_config.c   -o "$OUT/kg_config.o"
 echo "[2/4] 编译孩子端 kg-agent.exe..."
 gcc $CFLAGS -Iinclude -Isrc/agent \
     src/agent/main.c src/agent/net.c src/agent/control.c src/agent/lockwin.c \
-    src/agent/elevate.c src/agent/watchdog.c src/injector/injector.c \
+    src/agent/elevate.c src/agent/watchdog.c src/agent/session.c src/injector/injector.c \
     "$OUT/kg_common.o" "$OUT/kg_protocol.o" "$OUT/kg_config.o" \
     -o "$OUT/kg-agent.exe" $LDFLAGS -mwindows
 

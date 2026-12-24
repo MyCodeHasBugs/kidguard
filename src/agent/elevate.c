@@ -26,7 +26,7 @@ static int run_cmd(const char *cmd, BOOL elevated)
     sei.lpParameters = wcmd;
     sei.nShow = SW_HIDE;
     if (!ShellExecuteExW(&sei)) return -1;
-    WaitForSingleObject(sei.hProcess, 30000);
+    WaitForSingleObject(sei.hProcess, 5000);
     DWORD code = 0;
     GetExitCodeProcess(sei.hProcess, &code);
     CloseHandle(sei.hProcess);
@@ -116,64 +116,54 @@ int kg_install_service(void)
  *  2. 正在运行的 exe 自身无法删除（文件被系统锁定）→ 写一个延迟自删的批处理，
  *     用系统的 ComSpec（命令解释器）以隐藏窗口方式脱离自己执行，随后自己退出。
  */
+/*
+ * 静默卸载孩子端（非阻塞，立即生效）。
+ *
+ * 设计：
+ *   agent 自己只做「写清理脚本 + 立即退出」，不在这里同步等 schtasks 或删文件 ——
+ *   同步等待外部命令一旦超时/被拦截，卸载就会卡死几十秒，用户看到的就是"点了没反应"。
+ *
+ * 清理脚本（脱离 agent 独立运行，隐藏窗口）依次做：
+ *   1) 删除计划任务（主任务 + 兜底任务），失败也不影响后面
+ *   2) 再停掉一次其它残留的 kg-agent.exe 实例
+ *   3) 删除安装目录（含 kg-agent.exe、配置、日志）
+ *   4) 删除脚本自身
+ *
+ * 注意：脚本里删文件前要等 agent 先退出（ping 延迟），因为 agent 此时刚执行 ExitProcess。
+ */
 int kg_uninstall_service(void)
 {
-    /* 删计划任务（主任务 + 兜底任务） */
-    char line[512];
-    snprintf(line, sizeof(line), "schtasks /End /TN \"%s\"", KG_TASK_NAME);
-    run_quiet(line);
-    snprintf(line, sizeof(line), "schtasks /Delete /TN \"%s\" /F", KG_TASK_NAME);
-    run_quiet(line);
-    snprintf(line, sizeof(line), "schtasks /Delete /TN \"%s-Tick\" /F", KG_TASK_NAME);
-    run_quiet(line);
-    kg_sleep_ms(400);
-
-    /* 停掉其它残留实例（跳过自己！） */
-    DWORD self_pid = GetCurrentProcessId();
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snap != INVALID_HANDLE_VALUE) {
-        PROCESSENTRY32W pe;
-        pe.dwSize = sizeof(pe);
-        if (Process32FirstW(snap, &pe)) {
-            do {
-                if (pe.th32ProcessID == self_pid) continue;
-                if (_wcsicmp(pe.szExeFile, L"kg-agent.exe") == 0) {
-                    HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE, pe.th32ProcessID);
-                    if (h) { TerminateProcess(h, 0); CloseHandle(h); }
-                }
-            } while (Process32NextW(snap, &pe));
-        }
-        CloseHandle(snap);
-    }
-
-    /* 先删配置/日志/注入库等非锁定文件 */
-    char dir[KG_PATH_MAX], f[KG_PATH_MAX];
+    char dir[KG_PATH_MAX], tmpdir[KG_PATH_MAX], bat[KG_PATH_MAX], exe[KG_PATH_MAX];
     kg_appdata_dir(dir, sizeof(dir));
-    kg_path_join(f, sizeof(f), dir, "rules.json");     DeleteFileA(f);
-    kg_path_join(f, sizeof(f), dir, "agent.log");      DeleteFileA(f);
-    kg_path_join(f, sizeof(f), dir, "hookdll.dll");    DeleteFileA(f);
-
-    /* 自删除脚本：等本进程退出后删 exe、清目录，最后删脚本自身 */
-    char tmpdir[KG_PATH_MAX], bat[KG_PATH_MAX], exe[KG_PATH_MAX];
     GetTempPathA(KG_PATH_MAX, tmpdir);
     kg_path_join(bat, sizeof(bat), tmpdir, "kg_cleanup.bat");
     kg_path_join(exe, sizeof(exe), dir, "kg-agent.exe");
 
-    char body[KG_PATH_MAX * 3 + 512];
-    snprintf(body, sizeof(body),
-             "@echo off\r\n"
-             "ping 127.0.0.1 -n 3 >nul\r\n"
-             "del /f /q \"%s\" >nul 2>&1\r\n"
-             "rmdir /s /q \"%s\" >nul 2>&1\r\n"
-             "del \"%%~f0\"\r\n",
-             exe, dir);
-    kg_write_file(bat, body, strlen(body));
+    /* 生成清理脚本（%TaskName% 用固定名字，不在脚本里留特殊变量） */
+    char body[KG_PATH_MAX * 4 + 1024];
+    int off = snprintf(body, sizeof(body),
+        "@echo off\r\n"
+        "schtasks /End /TN \"%s\" >nul 2>&1\r\n"
+        "schtasks /Delete /TN \"%s\" /F >nul 2>&1\r\n"
+        "schtasks /Delete /TN \"%s-Tick\" /F >nul 2>&1\r\n"
+        "ping 127.0.0.1 -n 3 >nul\r\n",
+        KG_TASK_NAME, KG_TASK_NAME, KG_TASK_NAME);
+    if (off < 0) off = 0;
 
-    /* 脱离本进程、隐藏窗口执行清理脚本（命令解释器路径取自系统 ComSpec） */
+    off += snprintf(body + off, sizeof(body) - (size_t)off,
+        "taskkill /f /im kg-agent.exe >nul 2>&1\r\n"
+        "del /f /q \"%s\" >nul 2>&1\r\n"
+        "rmdir /s /q \"%s\" >nul 2>&1\r\n"
+        "del \"%%~f0\"\r\n",
+        exe, dir);
+
+    if (!kg_write_file(bat, body, strlen(body))) {
+        kg_logf(KG_LOG_ERR, "写入清理脚本失败: %s", bat);
+    }
+
+    /* 脱离本进程、隐藏窗口启动清理脚本（命令解释器路径取系统 ComSpec） */
     char comspec[KG_PATH_MAX], cmdline[KG_PATH_MAX * 2 + 64];
-    if (!GetEnvironmentVariableA("ComSpec", comspec, sizeof(comspec))) {
-        kg_logf(KG_LOG_ERR, "读取 ComSpec 失败，无法执行自删脚本");
-    } else {
+    if (GetEnvironmentVariableA("ComSpec", comspec, sizeof(comspec))) {
         snprintf(cmdline, sizeof(cmdline), "\"%s\" /c \"%s\"", comspec, bat);
         STARTUPINFOA si;
         PROCESS_INFORMATION pi;
@@ -185,14 +175,14 @@ int kg_uninstall_service(void)
         if (!CreateProcessA(NULL, cmdline, NULL, NULL, FALSE,
                             CREATE_NO_WINDOW | DETACHED_PROCESS,
                             NULL, NULL, &si, &pi)) {
-            kg_logf(KG_LOG_ERR, "启动自删脚本失败 err=%lu", GetLastError());
+            kg_logf(KG_LOG_ERR, "启动清理脚本失败 err=%lu", GetLastError());
         } else {
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
         }
     }
 
-    kg_logf(KG_LOG_INFO, "孩子端自删脚本已启动，进程即将退出");
+    kg_logf(KG_LOG_INFO, "清理脚本已启动，本进程立即退出（静默卸载完成）");
     InterlockedExchange(&g_agent.running, 0);
     ExitProcess(0);
     return 0;

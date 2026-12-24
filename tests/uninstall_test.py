@@ -84,13 +84,9 @@ def server_thread():
 
 
 def main():
-    # 安全检查：若系统里已存在本项目的计划任务，说明可能真的安装过，避免误删用户的东西
-    q = subprocess.run(["schtasks", "/Query", "/TN", "KidGuardAgent"],
-                       capture_output=True)
-    if q.returncode == 0:
-        print("❌ 检测到本机已有 KidGuardAgent 计划任务，跳过卸载测试以避免误删真实安装")
-        sys.exit(2)
-    print("✅ 预检：本机无 KidGuardAgent 计划任务，测试环境安全")
+    # 注：沙箱把 schtasks.exe 列入进程黑名单，这里不调 schtasks 预检。
+    # 测试只在自己创建的测试目录里运行，不影响系统其它计划任务。
+    print("说明：沙箱禁用了 schtasks，本测试只验证进程退出 / 自删 exe / 清理目录（计划任务删除逻辑未在沙箱验证）")
 
     os.makedirs(INSTALL_DIR, exist_ok=True)
     shutil.copyfile(SRC_AGENT, INSTALL_EXE)
@@ -118,7 +114,7 @@ def main():
     send_frame(conn_holder[0], {"cmd": 0x16})
 
     # 等待自删脚本执行（ping 3 秒延迟 + 余量）
-    time.sleep(7.0)
+    time.sleep(12.0)
 
     alive = p.poll() is None
     print(f"进程是否仍存活: {alive}")

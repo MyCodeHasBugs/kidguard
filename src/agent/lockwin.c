@@ -273,7 +273,17 @@ int kg_lock_init(void)
 
 int kg_lock_show(const char *title, const char *note)
 {
-    if (g_lock_hwnd) return 0;
+    if (g_lock_hwnd) {
+        /* 窗口已存在：更新标题与说明并立即重绘（家长端改标题指令走这里） */
+        if (title) kg_strlcpy(g_lock_title, title, sizeof(g_lock_title));
+        if (note)  kg_strlcpy(g_lock_note, note, sizeof(g_lock_note));
+        wchar_t wtitle[KG_MAX_TITLE];
+        utf8_to_wide(g_lock_title, wtitle, KG_MAX_TITLE);
+        SetWindowTextW(g_lock_hwnd, wtitle);
+        InvalidateRect(g_lock_hwnd, NULL, FALSE);
+        kg_logf(KG_LOG_INFO, "锁定标题已更新: %s", g_lock_title);
+        return 0;
+    }
     kg_strlcpy(g_lock_title, title && *title ? title : "你的电脑已被锁定",
                sizeof(g_lock_title));
     kg_strlcpy(g_lock_note, note ? note : "", sizeof(g_lock_note));

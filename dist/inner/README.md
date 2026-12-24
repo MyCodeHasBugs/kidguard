@@ -18,8 +18,9 @@
 | 目录 | 产物 | 说明 |
 |---|---|---|
 | `src/agent/` | `kg-agent.exe` | 装在孩子端。SYSTEM 权限常驻，锁屏、杀黑名单程序 |
-| `src/parent/` | `kg-parent.exe` | 家长端 GUI。设备管理、规则下发、标题自定义 |
+| `src/parent/` | `kg-parent.exe` | 家长端 GUI。设备管理、规则下发、标题自定义（UI 用 C++ 仅因 GDI+ 无 C 接口，其余全 C） |
 | `src/injector/` | `hookdll.dll` | 可选增强：注入子进程，拦截窗口被拉回 |
+| `src/agent/watchdog.c` | — | 双进程互保：launcher / worker 任一崩溃，另一方自动拉起 |
 | `src/server/` | `kg-server` | 中转服务器（Linux/Windows 均可编译） |
 | `src/common/` | — | JSON、协议帧、配置、工具函数 |
 
@@ -47,9 +48,18 @@
 - 家长端一键下发 → 孩子端删计划任务、停进程、清文件，全程无界面
 
 **提权与持久化**
-- 安装时弹**一次** UAC → 创建 SYSTEM 权限计划任务 → 开机自启
+- 安装时弹**一次** UAC → 创建 SYSTEM 权限计划任务（ONLOGON 主任务 + 每 10 分钟兜底任务）→ 开机自启
+- **双进程互保**：计划任务拉起 `launcher`，`launcher` 拉起 `worker`；`launcher` 盯 `worker` 死了就重启，
+  `worker` 发现 `launcher` 没了就反向拉起新的 `launcher`。单实例互斥体保证不会起重复进程。
+  所以任何一方崩溃都能在几秒内自动恢复。
 - **不使用任何 UAC 绕过漏洞利用**：那类方法会被 Defender 直接隔离，微软从 Win10 1903 起陆续封杀，
   且做不到「覆盖 Win10~11 全部版本」。一次提权 + SYSTEM 计划任务的效果一样，且跨版本稳定。
+- 安装时自动给 `%ProgramData%\KidGuard` 授予 Users 组修改权限（`icacls`），避免普通权限进程写规则文件失败。
+
+**规则维护原则**
+- 规则在启动时从 `rules.json` 读一次，之后**只由服务器下发的指令更新内存**，不再定期从文件覆盖内存
+  —— 否则会因文件不可写把刚下发的黑名单重置掉。
+- 改标题等配置会尽量落盘持久化，失败只在日志里提示，不影响本次内存生效。
 
 ## 通信协议
 
@@ -129,6 +139,17 @@ kg-parent.exe
 ```cmd
 kg-agent.exe --uninstall
 ```
+
+## 测试
+
+`tests/` 下有两个端到端脚本（用真实编译出的二进制）：
+
+```bash
+python tests/agent_mock_test.py   # 内置正确的模拟服务器，只测 agent 的功能
+python tests/e2e_test.py          # 真实 kg-server.exe + agent + 家长端协议，全链路测试
+```
+
+覆盖：握手注册、黑名单 taskkill 与清除、锁定窗口出现与默认标题、家长端改标题实时生效、解锁、target 定向路由。
 
 ## 调试
 

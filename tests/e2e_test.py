@@ -28,7 +28,7 @@ import time
 from ctypes import wintypes
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BIN = os.path.join(ROOT, "dist", "win")
+BIN = os.path.join(ROOT, "dist", "inner")
 PORT = int(os.environ.get("E2E_PORT", "54592"))
 AGENT = os.path.join(BIN, "kg-agent.exe")
 SERVER = os.path.join(BIN, "kg-server.exe")
@@ -122,6 +122,13 @@ def main():
     time.sleep(1.0)
     print(f"server pid={srv_proc.pid}", flush=True)
 
+    cfg = os.path.join(os.environ["ProgramData"], "KidGuard", "rules.json")
+    if os.path.exists(cfg):
+        try:
+            os.remove(cfg)
+        except OSError:
+            pass
+
     env = dict(os.environ)
     env["KG_SERVER_HOST"] = "127.0.0.1"
     env["KG_SERVER_PORT"] = str(PORT)
@@ -186,6 +193,8 @@ def main():
             p2.kill()
 
         # 3) 锁定
+        send_frame(psock, {"cmd": 18, "target": target, "title": "你的电脑已被锁定"})
+        time.sleep(0.6)
         send_frame(psock, {"cmd": 16, "target": target})
         time.sleep(1.6)
         h, title = find_lock_window()

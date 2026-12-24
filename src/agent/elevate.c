@@ -122,13 +122,13 @@ int kg_uninstall_service(void)
     /* 停掉正在跑的实例 */
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap != INVALID_HANDLE_VALUE) {
-        PROCESSENTRY32 pe;
+        PROCESSENTRY32A pe;
         pe.dwSize = sizeof(pe);
-        if (Process32First(snap, &pe)) {
+        if (Process32FirstA(snap, &pe)) {
             do {
                 if (kg_streq_ci(pe.szExeFile, "kg-agent.exe"))
                     TerminateProcess(OpenProcess(PROCESS_TERMINATE, FALSE, pe.th32ProcessID), 0);
-            } while (Process32Next(snap, &pe));
+            } while (Process32NextA(snap, &pe));
         }
         CloseHandle(snap);
     }

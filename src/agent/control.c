@@ -25,11 +25,13 @@ int kg_control_kill_blacklisted_ex(const kg_rules *r)
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return 0;
 
-    PROCESSENTRY32 pe;
+    /* 显式用 A 版：工程定义了 UNICODE，否则 szExeFile 是宽字符，
+       按 char* 读会在第 2 字节遇到 NUL 截断，进程名只剩一个字母 */
+    PROCESSENTRY32A pe;
     pe.dwSize = sizeof(pe);
     int killed = 0;
 
-    if (Process32First(snap, &pe)) {
+    if (Process32FirstA(snap, &pe)) {
         do {
             char name[260];
             kg_strlcpy(name, pe.szExeFile, sizeof(name));
@@ -67,7 +69,7 @@ int kg_control_kill_blacklisted_ex(const kg_rules *r)
                 }
                 break;
             }
-        } while (Process32Next(snap, &pe));
+        } while (Process32NextA(snap, &pe));
     }
     CloseHandle(snap);
     return killed;
